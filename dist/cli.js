@@ -3,11 +3,12 @@
  *
  * - 登录：`node dist/login.js [--ws-url U] [--login L] [--api-key K]`，也可经 `node dist/cli.js login`。
  *   交互导引依次询问服务器 IP、服务器端口默认 6060（拼成 ws://host:port/v0/channels）、
- *   api_key 缺失时隐藏输入、用户名与密码；登录 401 时询问是否注册该账号。
- *   口令与 api_key 隐藏输入（TTY raw 无回显；非 TTY 口令可回落 TINODE_PASSWORD），
- *   调内置 IM 层 `login()`，只存 token（凭据不落明文口令）、不打印 password/token/api_key。
+ *   用户名与密码；登录 401 时询问是否注册该账号。api_key 属部署配置，按 --api-key /
+ *   KNOWHUB_API_KEY / 已存 config.json / 编译时内置 key 读取，不向用户询问。
+ *   密码隐藏输入（TTY raw 无回显；非 TTY 可回落 TINODE_PASSWORD），调内置 IM 层 `login()`，
+ *   只存 token（凭据不落明文口令）、不打印 password/token/api_key。
  * - 注册：`node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]...`
- *   参数解析/隐藏口令/api_key 落盘规则同 login；调内置 IM 层 `register()`（{acc} 建号 + 立即登录），
+ *   参数解析/隐藏密码/api_key 落盘规则同 login；调内置 IM 层 `register()`（{acc} 建号 + 立即登录），
  *   成功后新账号置为当前 active 账号；服务端错误（409 重名/300 要求验证等）原样透传。
  * - 登出：`node dist/cli.js logout [--uid U]`（缺省 active），用户级操作，
  *   必须 TTY 交互二次确认（非 TTY 拒绝、无绕过），取消不做任何改动。
@@ -27,7 +28,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Registry, loadCredentials, loadServerUrl, login, logout, register, deleteAccount, userPaths, } from './im/index.js';
-import { atomicWriteFile, knowhubHome, loadApiKey, projectRoot, saveApiKey } from './paths.js';
+import { atomicWriteFile, builtinApiKey, knowhubHome, loadApiKey, projectRoot, saveApiKey, } from './paths.js';
 import { runCheck } from './check.js';
 import { setProjectName } from './state.js';
 import { setDisplay } from './status.js';
@@ -115,7 +116,7 @@ export function confirmLine(prompt, input, output, nonTTYError = 'invalid_input:
     }
     return readLine(prompt, { input, output, raw: false, echo: false, trim: true });
 }
-/** 可见输入一行（api_key / 服务器地址 / 账号）；非 TTY 拒绝（要求用参数或 env 提供）。 */
+/** 可见输入一行（服务器地址 / 用户名等非敏感项）；非 TTY 拒绝（要求用参数或 env 提供）。 */
 export function askLine(prompt, opts) {
     const input = opts?.input ?? defaultInput();
     const output = opts?.output ?? defaultOutput();
@@ -228,6 +229,21 @@ async function resolveAuthServerUrl(argv, env, home, input, output) {
 function isAuthFailure(message) {
     return /^login 失败: 401\b/.test(message) || /authentication failed/i.test(message);
 }
+/**
+ * 部署级 api_key：--api-key > env KNOWHUB_API_KEY > 已存 ~/.qwen/knowhub/config.json > 编译时内置 key。
+ * 不向终端用户询问 API key。
+ */
+function deploymentApiKey(argv, env, home) {
+    const stored = loadApiKey(home);
+    const apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
+        nonEmpty(env.KNOWHUB_API_KEY) ??
+        nonEmpty(stored ?? undefined) ??
+        nonEmpty(builtinApiKey() ?? undefined);
+    if (!apiKey) {
+        throw new Error('not_configured: 缺少部署级 api_key，请由部署侧配置 KNOWHUB_API_KEY、~/.qwen/knowhub/config.json 或构建时内置');
+    }
+    return apiKey;
+}
 /** 取可重复 `--name value` 的全部值（每次缺值/后跟 `--flag` 视为参数错误）。 */
 function flagValues(argv, name) {
     const out = [];
@@ -242,27 +258,22 @@ function flagValues(argv, name) {
     }
     return out;
 }
-/** 登录导引：服务器 IP/端口（默认 6060）→ api_key → 用户名 → 密码；登录 401 时询问是否注册。 */
+/** 成功后按需落盘 api_key：编译时内置 key 不写 config.json，显式/环境覆盖才保存。 */
+function persistApiKeyAfterSuccess(home, apiKey, storedApiKey) {
+    if (apiKey === storedApiKey)
+        return;
+    if (builtinApiKey() !== null && apiKey === builtinApiKey())
+        return;
+    saveApiKey(home, apiKey);
+}
+/** 登录导引：服务器 IP/端口（默认 6060）→ 用户名 → 密码；登录 401 时询问是否注册。 */
 export async function runLogin(argv, env = process.env, io) {
     const input = io?.input ?? defaultInput();
     const output = io?.output ?? defaultOutput();
     const home = knowhubHome();
-    const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
-    // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互隐藏输入；拿到后存 config.json（均先 trim）
     const storedApiKey = loadApiKey(home);
-    let apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
-        nonEmpty(env.KNOWHUB_API_KEY) ??
-        nonEmpty(storedApiKey ?? undefined) ??
-        '';
-    if (!apiKey) {
-        if (!input.isTTY) {
-            throw new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--ws-url/--login/--api-key）');
-        }
-        // api_key 是密钥：隐藏输入（不回显）
-        apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
-    }
-    if (!apiKey)
-        throw new Error('invalid_params: api_key 不能为空');
+    const apiKey = deploymentApiKey(argv, env, home);
+    const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
     let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
     if (!loginName)
         loginName = (await askLine('用户名: ', { input, output })).trim();
@@ -290,8 +301,7 @@ export async function runLogin(argv, env = process.env, io) {
             throw e;
         try {
             const reg = await register({ userRoot: home, wsUrl, apiKey, login: loginName, password });
-            if (apiKey !== storedApiKey)
-                saveApiKey(home, apiKey);
+            persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
             output.write(`注册成功：${loginName} -> ${reg.uid}\n`);
             return;
         }
@@ -304,30 +314,17 @@ export async function runLogin(argv, env = process.env, io) {
         }
     }
     // 只在登录成功后落盘 api_key：中止/失败的登录不覆盖已存 config.json
-    if (apiKey !== storedApiKey)
-        saveApiKey(home, apiKey);
+    persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
     output.write(`登录成功：${loginName} -> ${result.uid}\n`);
 }
-/** 注册导引：服务器 IP/端口（默认 6060）→ api_key → 用户名 → 密码（可选 --tag）→ 调内置 IM 层 `register()`。 */
+/** 注册导引：服务器 IP/端口（默认 6060）→ 用户名 → 密码（可选 --tag）→ 调内置 IM 层 `register()`。 */
 export async function runRegister(argv, env = process.env, io) {
     const input = io?.input ?? defaultInput();
     const output = io?.output ?? defaultOutput();
     const home = knowhubHome();
-    const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
-    // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互输入（与 login 一致）
     const storedApiKey = loadApiKey(home);
-    let apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
-        nonEmpty(env.KNOWHUB_API_KEY) ??
-        nonEmpty(storedApiKey ?? undefined) ??
-        '';
-    if (!apiKey) {
-        if (!input.isTTY) {
-            throw new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--ws-url/--login/--api-key）');
-        }
-        apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
-    }
-    if (!apiKey)
-        throw new Error('invalid_params: api_key 不能为空');
+    const apiKey = deploymentApiKey(argv, env, home);
+    const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
     let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
     if (!loginName)
         loginName = (await askLine('用户名: ', { input, output })).trim();
@@ -353,8 +350,7 @@ export async function runRegister(argv, env = process.env, io) {
         ...(tagList.length > 0 ? { tags: tagList } : {}),
     });
     // 只在注册成功后落盘 api_key：中止/失败的注册不覆盖已存 config.json
-    if (apiKey !== storedApiKey)
-        saveApiKey(home, apiKey);
+    persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
     output.write(`注册成功：${loginName} -> ${result.uid}\n`);
 }
 /** 登出流程：定位账号（--uid 否则 active）→ 展示摘要 → TTY 二次确认 → 调内置 IM 层 `logout()`。 */
@@ -435,18 +431,7 @@ export async function runDeleteAccount(argv, env = process.env, io) {
         throw new Error(`not_found: 账号 ${target.uid} 缺少凭据（login），无法注销；请重新登录后再试`);
     }
     const storedApiKey = loadApiKey(home);
-    let apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
-        nonEmpty(env.KNOWHUB_API_KEY) ??
-        nonEmpty(storedApiKey ?? undefined) ??
-        '';
-    if (!apiKey) {
-        if (!input.isTTY) {
-            throw new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--api-key）');
-        }
-        apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
-    }
-    if (!apiKey)
-        throw new Error('invalid_params: api_key 不能为空');
+    const apiKey = deploymentApiKey(argv, env, home);
     const wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ??
         nonEmpty(env.TINODE_WS_URL) ??
         nonEmpty(loadServerUrl(home) ?? undefined);

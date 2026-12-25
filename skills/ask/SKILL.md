@@ -14,11 +14,11 @@ disable-model-invocation: true
 
 ## 起步 / 账号
 
-先有账号、先登录，才能建库读写。凭据一律在终端隐藏输入，**不进对话框**。
+先有账号、先登录，才能建库读写。账号与密码只在终端隐藏输入、**不进对话框**；api_key 属部署配置，不向用户询问。
 
-- 配置检查 / 登录引导 → `/knowhub:login`（可先跑 `node dist/cli.js check`；登录/配置服务器运行纯 TS 导引程序 `node dist/login.js`，按提示填服务器 IP、端口默认 6060、用户名、密码）。
-- 已有账号、未登录 → 终端 `node dist/login.js`（服务器地址与用户 token 同存 `~/.qwen/knowhub/im.credentials.json`）。
-- 尚无账号 → 运行 `node dist/login.js` 时若登录返回 401 会询问是否注册；也可直接终端 `node dist/cli.js register`（同样隐藏输入）。
+- 配置检查 / 登录引导 → `/knowhub:login`（agent 内前台运行 `node dist/login.js`；先看状态可跑 `node dist/cli.js check`，程序按提示处理服务器 IP、端口默认 6060、用户名、密码）。
+- 已有账号、未登录 → `/knowhub:login`（在 agent 内启动 `node dist/login.js`；服务器地址与用户 token 同存 `~/.qwen/knowhub/im.credentials.json`）。
+- 尚无账号 → 登录返回 401 时程序会询问是否注册；也可在终端运行 `node dist/cli.js register`（同样隐藏输入）。
 - 登出（清本地 token，影响所有项目）→ 终端 `node dist/cli.js logout`（TTY 二次确认）。
 - 注销账号（**不可逆**，删服务端账号及其群与全部消息）→ `/knowhub:delete-account`（引导终端 `node dist/cli.js delete-account`）。
 

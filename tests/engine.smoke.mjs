@@ -11,7 +11,7 @@ import {
   saveServerUrl,
   userPaths,
 } from '../dist/im/index.js';
-import { knowhubHome, loadApiKey, projectRoot, saveApiKey } from '../dist/paths.js';
+import { builtinApiKey, knowhubHome, loadApiKey, projectRoot, saveApiKey } from '../dist/paths.js';
 import { currentUid, engineOptions, getEngine } from '../dist/engine.js';
 
 let n = 0;
@@ -77,19 +77,20 @@ try {
     assert.equal(loadServerUrl(home), 'ws://127.0.0.1:6060/v0/channels', '失败不覆盖已存值');
   });
 
-  // ---- 无 config.json → not_configured（指向登录 CLI） ----
+  // ---- 无 config.json 时使用编译时内置 api_key → 无账号报 not_logged_in ----
   {
     const homeB = join(tmp, 'homeB');
     process.env.HOME = homeB;
-    ok('无 config.json → engineOptions 抛 not_configured 指向登录 CLI', () => {
+    ok('无 config.json 时使用内置 api_key → engineOptions 抛 not_logged_in 指向登录 CLI', () => {
+      assert.ok(builtinApiKey(), 'dist 内应已注入编译时 API key');
       assert.throws(() => engineOptions(ws), (e) => {
-        assert.match(e.message, /not_configured/);
+        assert.match(e.message, /not_logged_in/);
         assert.match(e.message, /node dist\/login\.js/);
         return true;
       });
       assert.equal(existsSync(join(knowhubHome(), 'im.user.db')), false, '不得创建库文件');
     });
-    await rejects('getEngine 透传 not_configured（不联网）', () => getEngine(ws), /not_configured/);
+    await rejects('getEngine 透传 not_logged_in（不联网）', () => getEngine(ws), /not_logged_in/);
   }
 
   // ---- 有 api_key 无账号 → not_logged_in（不创建任何文件） ----

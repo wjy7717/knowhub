@@ -60,13 +60,14 @@ const seed = (homeName, { apiKey, serverUrl, accounts = [] } = {}) => {
 };
 
 try {
-  await ok('空配置：结论需要配置服务器，引导运行纯 TS 登录导引程序', () => {
+  await ok('空配置：内置 API key 生效，结论需要配置服务器', () => {
     seed('empty');
     const result = checkConfig();
     assert.equal(result.action, 'configure_server');
     assert.equal(result.ok, false);
     assert.equal(result.items.serverUrl.ok, false);
-    assert.equal(result.items.apiKey.ok, false);
+    assert.equal(result.items.apiKey.ok, true);
+    assert.match(result.items.apiKey.detail, /已内置/);
     assert.equal(result.items.account.ok, false);
     const text = renderCheck(result);
     assert.match(text, /结论：需要配置服务器/);
@@ -86,12 +87,12 @@ try {
     assert.match(renderCheck(result), /协议须为 ws:\/\/ 或 wss:\/\//);
   });
 
-  await ok('服务器地址已配置但无 api_key / 账号：结论需要登录，引导终端 login', () => {
+  await ok('服务器地址已配置但无账号：结论需要登录，引导终端 login', () => {
     seed('server-only', { serverUrl: 'ws://127.0.0.1:6060/v0/channels' });
     const result = checkConfig();
     assert.equal(result.action, 'login');
     assert.equal(result.items.serverUrl.ok, true);
-    assert.equal(result.items.apiKey.ok, false);
+    assert.equal(result.items.apiKey.ok, true);
     assert.equal(result.items.account.ok, false);
     const text = renderCheck(result);
     assert.match(text, /结论：需要登录/);

@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { BUILTIN_API_KEY } from './builtin.js';
 
 /** 原子写文本文件（临时文件 + rename；自动建目录；可选 mode）。status.ts 与 cli.ts 共用。 */
 export function atomicWriteFile(path: string, content: string, mode?: number): void {
@@ -66,6 +67,13 @@ export function loadApiKey(home: string): string | null {
   const cfg = readConfig(home);
   const key = cfg.api_key;
   if (typeof key !== 'string' || key.trim() === '') return null;
+  return key;
+}
+
+/** 编译时内置的 API key；源码占位符或空值视为未内置。 */
+export function builtinApiKey(): string | null {
+  const key = typeof BUILTIN_API_KEY === 'string' ? BUILTIN_API_KEY.trim() : '';
+  if (key === '' || key.includes('__KNOWHUB_BUILTIN_API_KEY__')) return null;
   return key;
 }
 

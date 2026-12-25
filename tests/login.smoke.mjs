@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildServerUrl, runLogin } from '../dist/cli.js';
 import { loadCredentials, loadServerUrl, saveServerUrl, userPaths } from '../dist/im/index.js';
-import { knowhubHome, loadApiKey, saveApiKey } from '../dist/paths.js';
+import { builtinApiKey, knowhubHome, loadApiKey, saveApiKey } from '../dist/paths.js';
 import { startMockTinodeWs } from './helpers/mock-tinode-ws.mjs';
 
 let n = 0;
@@ -107,6 +107,32 @@ try {
       assert.equal(loadApiKey(home), 'k-login', '登录成功才落盘 api_key');
       const loginReq = mock.requests.find((x) => x.login);
       assert.equal(loginReq.login.secret, Buffer.from('alice:pw-secret').toString('base64'));
+    } finally {
+      await mock.close();
+    }
+  });
+
+  await ok('未配置 config/env 时使用编译时内置 API key：登录成功且不写 config.json', async () => {
+    const mock = await startMockTinodeWs();
+    try {
+      process.env.HOME = join(tmp, 'login-builtin');
+      const home = knowhubHome();
+      const input = new FakeInput(true);
+      const output = new FakeOutput();
+      const p = runLogin([], {}, { input, output });
+      await answerPrompt(input, output, /服务器 IP: /, '127.0.0.1\r');
+      await answerPrompt(input, output, /服务器端口 \[6060\]: /, `${mock.port}\r`);
+      await answerPrompt(input, output, /用户名: /, 'alice\r');
+      await answerPrompt(input, output, /密码: /, 'pw\r');
+      await p;
+
+      const builtin = builtinApiKey();
+      assert.ok(builtin, 'dist 内应已注入编译时 API key');
+      assert.match(output.text, /登录成功：alice -> usrMock01/);
+      assert.ok(!output.text.includes(builtin), '不打印内置 API key');
+      assert.equal(loadApiKey(home), null, '内置 key 不写入 config.json');
+      assert.equal(loadServerUrl(home), mock.url);
+      assert.equal(loadCredentials(userPaths(home).credentials, 'usrMock01')?.login, 'alice');
     } finally {
       await mock.close();
     }
@@ -279,7 +305,7 @@ try {
   await ok('独立入口 node dist/login.js 可运行（参数错误时非零退出）', () => {
     const entry = fileURLToPath(new URL('../dist/login.js', import.meta.url));
     const r = spawnSync(process.execPath, [entry, '--ws-url'], {
-      env: { ...process.env, HOME: join(tmp, 'login-entry') },
+      env: { ...process.env, HOME: join(tmp, 'login-entry'), KNOWHUB_API_KEY: 'k-entry' },
       encoding: 'utf8',
     });
     assert.equal(r.status, 1);

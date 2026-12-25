@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { AgentApp, Registry, loadServerUrl, userPaths, type AgentAppOptions } from './im/index.js';
-import { knowhubHome, loadApiKey, projectRoot } from './paths.js';
+import { builtinApiKey, knowhubHome, loadApiKey, projectRoot } from './paths.js';
 import { configureStatus, onMessage } from './status.js';
 
 const LOGIN_HINT = '请先运行 node dist/login.js';
@@ -24,7 +24,7 @@ export function engineOptions(workspace: string): AgentAppOptions {
     throw new Error('no_workspace: 未注入项目工作区（KNOWHUB_WORKSPACE），无法定位项目空间');
   }
   const home = knowhubHome();
-  const apiKey = loadApiKey(home);
+  const apiKey = loadApiKey(home) ?? builtinApiKey();
   if (!apiKey) {
     throw new Error(`not_configured: 缺少 api_key（${home}/config.json），${LOGIN_HINT}`);
   }

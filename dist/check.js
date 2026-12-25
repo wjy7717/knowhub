@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { knowhubHome, loadApiKey } from './paths.js';
+import { builtinApiKey, knowhubHome, loadApiKey } from './paths.js';
 import { Registry, loadCredentials, loadServerUrl, parseWsUrl, userPaths, } from './im/index.js';
 // 注：serverUrl.path 指向 im.credentials.json（与 token 同文件）。
 const CONFIG_FILE = 'config.json';
@@ -19,6 +19,10 @@ export function checkConfig(home = knowhubHome()) {
         if (loadApiKey(home)) {
             apiKeyOk = true;
             apiKeyDetail = `已配置（${CONFIG_FILE}）`;
+        }
+        else if (builtinApiKey()) {
+            apiKeyOk = true;
+            apiKeyDetail = '已内置（编译时）';
         }
         else {
             apiKeyDetail = `未配置（${home}/${CONFIG_FILE}）`;

@@ -356,11 +356,11 @@ try {
   {
     process.env.HOME = join(tmp, 'homeLogin1');
     await rejects(
-      'login：无 api_key 且非 TTY → invalid_input，不写 config/库',
+      'login：无 config.json 时使用内置 api_key，非 TTY 缺服务器地址 → invalid_input，不写 config/库',
       () => main(['login'], {}, { input: nonTTY(), output: new FakeOutput() }),
       /invalid_input/,
     );
-    assert.equal(loadApiKey(knowhubHome()), null);
+    assert.equal(loadApiKey(knowhubHome()), null, '内置 key 不写入 config.json');
     assert.equal(existsSync(join(knowhubHome(), 'im.user.db')), false);
   }
 
@@ -430,7 +430,7 @@ try {
     assert.equal(loadApiKey(knowhubHome()), 'k-old', '中止登录保留原 api_key');
   }
 
-  await ok('login：导引输入服务器 IP/端口（默认 6060）+ 隐藏 api_key；用户名留空中止不落盘', async () => {
+  await ok('login：使用内置 api_key，导引只输入服务器 IP/端口（默认 6060）与用户名；不询问 API key', async () => {
     process.env.HOME = join(tmp, 'homeLoginHidden');
     const input = new FakeInput();
     const output = new FakeOutput();
@@ -440,14 +440,11 @@ try {
     await new Promise((r) => setImmediate(r));
     input.emit('data', Buffer.from('\r'));
     await new Promise((r) => setImmediate(r));
-    input.emit('data', Buffer.from('k-secret-xyz\r'));
-    await new Promise((r) => setImmediate(r));
     input.emit('data', Buffer.from('\r'));
     await assert.rejects(p, /invalid_params: 用户名不能为空/);
-    assert.ok(!output.text.includes('k-secret-xyz'), 'api_key 隐藏输入（不回显）');
     assert.match(output.text, /服务器 IP: /);
     assert.match(output.text, /服务器端口 \[6060\]: /);
-    assert.match(output.text, /API key: /);
+    assert.ok(!/API key:/.test(output.text), '不向用户询问 API key');
     assert.match(output.text, /用户名: /);
     assert.equal(loadApiKey(knowhubHome()), null, '中止登录不落 api_key');
   });
