@@ -444,7 +444,7 @@ try {
     const out1 = runChild(wsQ, [{ name: 'memory_libs', args: {} }], { home: homeU })[0];
     assert.equal(out1.ok, false);
     assert.match(out1.error, /not_configured/);
-    assert.match(out1.error, /node dist\/cli\.js login/);
+    assert.match(out1.error, /node dist\/login\.js/);
     assert.ok(!existsSync(join(homeU, '.qwen', 'knowhub', 'projects')), '未引导不应建 projects');
     assert.ok(!existsSync(join(homeU, '.qwen', 'knowhub', 'im.user.db')), '未引导不应建 im.user.db');
 

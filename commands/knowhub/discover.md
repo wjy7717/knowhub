@@ -18,7 +18,7 @@ disable-model-invocation: true
 
 ## 错误处理
 
-- `not_logged_in` / `not_configured`：不要用对话框收集账号、口令或 api_key；提示用户在终端运行 `node dist/cli.js login`，然后结束。
+- `not_logged_in` / `not_configured`：不要用对话框收集账号、口令或 api_key；提示用户在终端运行 `node dist/login.js`，然后结束。
 - 检索失败（fnd 超时/服务端不支持）：说明未取得结果，可稍后重试；不要伪造候选。
 - 项目键自动取 git origin → `project-name.txt` → 工作区目录名，**一般不再报 `no_project_key`**；`node dist/cli.js project-name` 可手动覆盖。
 - 用户选 `取消`：不做任何调用，直接结束。

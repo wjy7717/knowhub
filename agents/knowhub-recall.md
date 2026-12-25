@@ -24,7 +24,7 @@ background: false
 
 ## 错误回报
 
-- `not_logged_in` / `not_configured`：返回简短说明，提醒可运行 `node dist/cli.js login`。
+- `not_logged_in` / `not_configured`：返回简短说明，提醒可运行 `node dist/login.js`。
 - `no_project_key`：返回说明，无 git origin 时需先 `node dist/cli.js project-name <项目名>`。
 - `not_bound`：返回说明，当前项目尚未绑定知识库（可用 `/knowhub:create` 或 `/knowhub:libs`）。
 - 没有命中或结果为空：返回「无相关条目」，不要编造。

@@ -159,14 +159,14 @@ export function renderCheck(result: CheckResult): string {
   const steps =
     result.action === 'configure_server'
       ? [
-          `在 ${result.items.serverUrl.path} 的 serverUrl 字段写入服务器地址，例如 ws://host:port/v0/channels`,
-          '或运行：node dist/cli.js login --ws-url ws://host:port/v0/channels',
-          '服务器配置完成后再运行 node dist/cli.js check，按结果继续登录',
+          '在终端运行：node dist/login.js',
+          '按引导填写服务器 IP、服务器端口（默认 6060）、用户名、密码；服务器地址会与 token 同存 im.credentials.json',
+          '完成后可运行 node dist/cli.js check 复核配置',
         ]
       : result.action === 'login'
         ? [
-            '在终端运行：node dist/cli.js login',
-            '登录时会隐藏输入 api_key、账号与口令，只保存 token',
+            '在终端运行：node dist/login.js',
+            '按引导填写服务器 IP、服务器端口（默认 6060）、用户名、密码；登录失败时会询问是否注册账号',
           ]
         : ['配置正常，可直接使用 /knowhub:* 命令'];
   return [

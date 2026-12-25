@@ -46,5 +46,5 @@ allowedTools:
 - **未绑定**（工具报 `not_bound`）：提示先 `/knowhub:create` 建库或 `/knowhub:libs` 绑定已有库。
 - **发现公开库**：`/knowhub:discover` 用 tag `knowhub:lib` 经 Tinode fnd 检索**公开**知识库（`memory_discover_libs`），只列候选，选中后走 `/knowhub:import`；私有库不打该 tag。
 - **项目键缺失**（工具报 `no_project_key`）：用 `ask_user_question` 向用户询问项目名，然后运行一次 `node dist/cli.js project-name <项目名>`（落盘 `<项目>/.qwen/knowhub/project-name.txt`；workspace 取 `KNOWHUB_WORKSPACE` 否则 cwd），写入后重试工具调用即可，**无需再传 `project`**；临时一次性覆盖仍可显式传 `project: <项目名>`。
-- **登录引导**：工具报 `not_logged_in` / `not_configured` 时，**不要用对话框收集账号、口令或 api_key**；先提示 `/knowhub:login` 或让用户运行 `node dist/cli.js check` 查看配置自检结果，再按结果在终端运行 `node dist/cli.js login` 配置服务器地址（与用户 token 同存 `~/.qwen/knowhub/im.credentials.json` 的 `serverUrl` 与 token；口令隐藏输入、只存 token），然后结束本次操作。尚无账号时可在终端运行 `node dist/cli.js register`（同样隐藏输入、只存 token）。
+- **登录引导**：工具报 `not_logged_in` / `not_configured` 时，**不要用对话框收集账号、口令或 api_key**；先提示 `/knowhub:login` 或让用户运行 `node dist/cli.js check` 查看配置自检结果，再按结果在终端运行 `node dist/login.js` 配置服务器地址（与用户 token 同存 `~/.qwen/knowhub/im.credentials.json` 的 `serverUrl` 与 token；口令隐藏输入、只存 token），然后结束本次操作。尚无账号时可在终端运行 `node dist/cli.js register`（同样隐藏输入、只存 token）。
 - **注销账号引导**：用户要求注销账号时，先明示不可逆后果（服务端账号、名下群与全部消息一并删除），再引导运行 `/knowhub:delete-account` 或终端 `node dist/cli.js delete-account`（TTY 二次确认 + 隐藏口令重验）；**不要用对话框收集口令/api_key**。

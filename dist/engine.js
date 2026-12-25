@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { AgentApp, Registry, loadServerUrl, userPaths } from './im/index.js';
 import { knowhubHome, loadApiKey, projectRoot } from './paths.js';
 import { configureStatus, onMessage } from './status.js';
-const LOGIN_HINT = '请先运行 node dist/cli.js login';
+const LOGIN_HINT = '请先运行 node dist/login.js';
 /**
  * 纯探测：校验 api_key 与登录账号后构造 AgentAppOptions（不联网、不创建库/目录）。
  * 供 getEngine 使用，也可在离线冒烟中直接断言选项。

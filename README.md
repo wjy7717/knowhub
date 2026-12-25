@@ -20,11 +20,11 @@ Qwen Code 扩展：**群即知识库**。内置精简 IM 层（`src/im/`，直�
 
 ## 登录 / 注册 / 注销 / 登出 CLI
 
-编译产物 `dist/cli.js`，在 knowhub 目录运行：
+编译产物 `dist/cli.js` / `dist/login.js` / `dist/check.js`，在 knowhub 目录运行：
 
 ```bash
 node dist/cli.js check
-node dist/cli.js login [--api-key K] [--ws-url U] [--login L]
+node dist/login.js [--api-key K] [--ws-url U] [--login L]
 node dist/cli.js register [--api-key K] [--ws-url U] [--login L] [--tag T]...
 node dist/cli.js delete-account [--uid U] [--api-key K] [--ws-url U]
 node dist/cli.js logout [--uid U]
@@ -32,11 +32,12 @@ node dist/cli.js project-name <name> [--workspace W]
 ```
 
 - **`check`**（`src/check.ts`，也可直接 `node dist/check.js`）：只读本地配置、不联网、不打印密钥的配置自检。检查 api_key、`~/.qwen/knowhub/im.credentials.json` 的 `serverUrl`、登录账号与凭据；输出 `结论：需要配置服务器` / `需要登录` / `配置正常` 与下一步命令，供 `/knowhub:login` 引导用户配置服务器或登录。
-- **`login`**：采集部署级 `api_key`、服务器 WS 地址（形如 `ws://host:port/v0/channels`）、账号与口令。
-  - 参数优先级：`--api-key` > env `KNOWHUB_API_KEY` > 已存 `~/.qwen/knowhub/config.json` > 交互输入；`--ws-url` > env `TINODE_WS_URL` > 已存 `~/.qwen/knowhub/im.credentials.json` 的 `serverUrl` > 交互输入；`--login` > env `TINODE_LOGIN` > 交互输入。
-  - **口令与 `api_key` 均为隐藏输入**（TTY raw 无回显；服务器地址与账号可见输入）；口令非 TTY 可回落 env `TINODE_PASSWORD`（否则报错不挂起）。
-  - 服务器地址与用户 token **同存于 `~/.qwen/knowhub/im.credentials.json`**：顶层 `serverUrl` 保存 `ws://host:port/v0/channels`，`accounts.<uid>` 保存 `login`/`token`/`expires`（0600，不存明文口令）；登录成功时原子写入。`api_key` **仅在登录成功后**写入 `~/.qwen/knowhub/config.json`（0600，中止/失败的登录不落盘、不覆盖已存值）；**不打印**口令 / token / api_key。
-- **`register`**：`{acc}` 建号并立即登录（`login:true`）；交互/参数/api_key/服务器地址落盘规则与 `login` 一致，成功后将新账号置为当前 active 账号，只打印 `注册成功：<账号名> -> <uid>`。
+- **`login`**（纯 TS 导引程序 `src/login.ts` → `node dist/login.js`，等价 `node dist/cli.js login`）：若已配置 `serverUrl`，先展示含端口的完整 URL 并询问是否需要修改；答否则沿用该 URL 并跳过服务器 IP、端口两个配置环节；修改或首次配置时依次填写服务器 IP、服务器端口（默认 6060，自动拼成 `ws://<IP>:<端口>/v0/channels`），随后填写 api_key（缺失时隐藏输入）、用户名、密码。
+  - 登录失败返回 401 时提示「账号不存在或密码错误」并询问是否注册该账号；答 `y` 则调用 `register()` 建号并登录，账号已存在返回 409 时提示核对密码；拒绝注册则保留原登录错误。
+  - 参数优先级：`--api-key` > env `KNOWHUB_API_KEY` > 已存 `~/.qwen/knowhub/config.json` > 交互隐藏输入；`--ws-url` > env `TINODE_WS_URL` > 交互询问服务器 IP/端口（已有 `serverUrl` 作为默认值）；`--login` > env `TINODE_LOGIN` > 交互输入；非 TTY 无参数时回落已存 `serverUrl`。
+  - **密码与 `api_key` 均为隐藏输入**（TTY raw 无回显；服务器 IP、端口、用户名可见输入）；密码非 TTY 可回落 env `TINODE_PASSWORD`（否则报错不挂起）。
+  - 服务器地址与用户 token **同存于 `~/.qwen/knowhub/im.credentials.json`**：顶层 `serverUrl` 保存 `ws://host:port/v0/channels`，`accounts.<uid>` 保存 `login`/`token`/`expires`（0600，不存明文口令）；登录成功时原子写入。`api_key` **仅在登录成功后**写入 `~/.qwen/knowhub/config.json`（0600，中止/失败的登录不落盘、不覆盖已存值）；**不打印**密码 / token / api_key。
+- **`register`**：`{acc}` 建号并立即登录（`login:true`）；服务器 IP/端口导引、api_key 与密码隐藏输入、服务器地址/token 落盘规则均与 `login` 一致，成功后将新账号置为当前 active 账号，只打印 `注册成功：<账号名> -> <uid>`。
   - 服务端默认校验：账号仅字母/数字/`.`/`_`（不含 `-`、`:`，2–32 字符）、口令至少 6 位；不满足会回 `acc 失败: 422 policy violation`，重名回 `acc 失败: 409 duplicate credential`，要求补充验证回 `acc 失败: 300 ...`（均原样透传、失败零落盘）。
   - 可选 `--tag <标签>`（可重复，供 `fnd` 发现）；`defacs`（p2p 默认权限）仅函数 API `register()` 支持。
 - **`delete-account`**：注销账号（缺省 active，`--uid` 可指定）——展示账号摘要与**不可逆**警告（删除服务端账号、其名下群与全部消息、所有订阅关系）→ **TTY 二次确认 `[y/N]`**（非 TTY 拒绝、无绕过）→ 隐藏输入口令重验（basic 登录并校验 uid 一致）→ 发 `{del what:"user", hard:true}` 自删 → 成功后清本地凭据与账号记录；失败（口令错 / `account_mismatch` / 服务端 `422 policy violation` 等）透传且本地零改动。服务器地址缺省取 `~/.qwen/knowhub/im.credentials.json` 的 `serverUrl`（也可用 `--ws-url` / `TINODE_WS_URL` 覆盖）。
@@ -44,7 +45,7 @@ node dist/cli.js project-name <name> [--workspace W]
 - **建库与群名片（2026-12-25）**：`memory_create_lib` 的 `name` 可选——有 git 仓库时默认取仓库名（用户可改），并把 `{fn: 仓库名, remote: origin URL}` 写入群名片 `desc.public`（订阅者可见、仅 owner 可改）；无 git 且未给 `name` 报 `invalid_params`。`/knowhub:create` 对话框预填仓库名。建库还会给**公开库**（`visibility=public`）的群 topic 打类型 tag **`knowhub:lib`**（`{set what="tags"}`，服务端索引、可经 `fnd` 发现；`knowhub` 前缀为命名空间）——识别「属于记忆库」的标记；私有库不打。
 - **发现公开知识库 `/knowhub:discover`（2026-12-25）**：`memory_discover_libs` 用 tag `knowhub:lib` 经 Tinode `fnd` 检索公开库（`{set fnd desc.public="knowhub:lib"}` → `{get fnd what="sub"}`，过滤 `acs.mode` 含 `J`），返回 `{libs:[{topic, name, remote?}]}`（`keyword` 按 name/remote 本地过滤）；只列候选，选中后走 `/knowhub:import`。
 - **`logout`**：用户级操作（缺省 active 账号，`--uid` 可指定），删除本地 token 与账号记录，影响所有项目；**必须在 TTY 交互二次确认**（`确认登出？[y/N]`，非 TTY 直接拒绝、无绕过参数）；取消不做任何改动；运行中的会话重启后生效。
-- 未登录 / 未配置时，MCP 工具与 skill 报错会提示运行 `node dist/cli.js login`；可先用 `/knowhub:login` 触发 `node dist/cli.js check` 自检，按结论配置服务器地址或登录（尚无账号可先用 `node dist/cli.js register`）；不在对话框收集凭据。
+- 未登录 / 未配置时，MCP 工具与 skill 报错会提示运行 `node dist/login.js`；可先用 `/knowhub:login` 触发 `node dist/cli.js check` 自检，按结论配置服务器地址或登录（尚无账号可先用 `node dist/cli.js register`）；不在对话框收集凭据。
 
 ## statusLine 未读提示
 
@@ -67,7 +68,7 @@ node dist/cli.js statusline-display <on|off> # 开/关本项目未读提示（�
 
 ```bash
 npm install --ignore-scripts
-npm run build              # tsc → dist/server.js + dist/cli.js + dist/check.js + dist/statusline.js
+npm run build              # tsc → dist/server.js + dist/cli.js + dist/login.js + dist/check.js + dist/statusline.js
 ```
 
 扩展清单 `qwen-extension.json`：`mcpServers.knowhub` 以 `node ${extensionPath}${/}dist${/}server.js` 启动，注入 `KNOWHUB_WORKSPACE = "${workspacePath}"`（MCP 子进程 cwd 是扩展目录，项目键不能靠 `process.cwd()` 推断；未注入回退 cwd）。
@@ -75,13 +76,13 @@ npm run build              # tsc → dist/server.js + dist/cli.js + dist/check.j
 ## 测试
 
 ```bash
-npm run build && npm run test:smoke   # 10 个本地离线冒烟（不联网、不需要凭据）
+npm run build && npm run test:smoke   # 11 个本地离线冒烟（不联网、不需要凭据）
 node tests/e2e.mjs                    # 真实服务端 e2e（或 npm run test:e2e）；服务端不可达时打印 BLOCKED 并以非零码退出
 node tests/register.e2e.mjs           # 真机注册用例（或 npm run test:e2e:register）；会在服务端留下 regtest* 测试账号
 node tests/delete-account.e2e.mjs     # 真机注销用例（或 npm run test:e2e:delete-account）；成功时不遗留服务端账号
 ```
 
-- `test:smoke` 聚合：`engine` / `state` / `codec` / `cli` / `register` / `delete-account` / `check` / `statusline` / `tools` / `skills`（共 213 项断言）。
+- `test:smoke` 聚合：`engine` / `state` / `codec` / `cli` / `login` / `register` / `delete-account` / `check` / `statusline` / `tools` / `skills`（共 222 项断言）。
 - `tests/e2e.mjs` 需要可达的 Tinode 服务端（Spec §10 验收 1–10）；凭据只走 env（`TINODE_PASSWORD*` / `TINODE_TOKEN*`+`TINODE_UID*` / `TINODE_API_KEY_SALT` / `KNOWHUB_API_KEY` / `TINODE_WS_URL`）或只读复用本机既有凭据文件播种到隔离临时 HOME，不打印密钥、不碰真实 home/项目目录。**首跑已过（2026-12-24）：`node tests/e2e.mjs` 14/14 PASS**；服务端不可达时脚本打印 BLOCKED 并以非零码退出。
 - 用例索引与逐项「结论 → 对应模块」见 `tests/README.md`。
 
@@ -102,6 +103,7 @@ knowhub/
 │   ├── status.ts         # onMessage 未读状态生产（<项目>/.qwen/knowhub/status.json）
 │   ├── statusline.ts     # statusLine 渲染入口（只读文件）
 │   ├── check.ts          # 配置自检（api_key / im.credentials.json 的 serverUrl / 登录账号）与引导输出
+│   ├── login.ts          # 纯 TS 登录导引入口（dist/login.js；IP+端口拼地址、401 询问注册）
 │   └── cli.ts            # check / login / register / delete-account / logout / statusline-install / statusline-display / project-name
 ├── skills/
 │   ├── manage/SKILL.md   # 写入/管理（disable-model-invocation；allowedTools = 14 个 mcp__knowhub__memory_* + ask_user_question + run_shell_command）
@@ -109,7 +111,7 @@ knowhub/
 │   └── ask/SKILL.md      # 入口路由（disable-model-invocation；无 allowedTools，只提示不代触发，地图覆盖 15 命令 + manage/recall）
 ├── agents/knowhub-recall.md  # 扩展 subagent（model: fast；tools 仅 mcp__knowhub__memory_browse 只读；background: false 前台）——recall 派它执行
 ├── commands/knowhub/     # 16 个斜杠命令（相对路径 knowhub/<名>.md → /knowhub:create|libs|discover|push|browse|read|update|delete|access|dissolve|kick|ban|share|import|login|delete-account；均 disable-model-invocation）
-├── tests/                # 10 个本地冒烟 + setup/e2e/register.e2e/delete-account.e2e + mock WS helper + README 索引
+├── tests/                # 11 个本地冒烟 + setup/e2e/register.e2e/delete-account.e2e + mock WS helper + README 索引
 └── dist/                 # 编译产物（随仓库提交）
 ```
 

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test:smoke": "node tests/engine.smoke.mjs && node tests/state.smoke.mjs && node tests/codec.smoke.mjs && node tests/cli.smoke.mjs && node tests/register.smoke.mjs && node tests/delete-account.smoke.mjs && node tests/check.smoke.mjs && node tests/statusline.smoke.mjs && node tests/tools.smoke.mjs && node tests/skills.smoke.mjs",
+    "test:smoke": "node tests/engine.smoke.mjs && node tests/state.smoke.mjs && node tests/codec.smoke.mjs && node tests/cli.smoke.mjs && node tests/login.smoke.mjs && node tests/register.smoke.mjs && node tests/delete-account.smoke.mjs && node tests/check.smoke.mjs && node tests/statusline.smoke.mjs && node tests/tools.smoke.mjs && node tests/skills.smoke.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "test:e2e:register": "node tests/register.e2e.mjs",
     "test:e2e:delete-account": "node tests/delete-account.e2e.mjs",

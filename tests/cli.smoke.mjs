@@ -430,19 +430,25 @@ try {
     assert.equal(loadApiKey(knowhubHome()), 'k-old', '中止登录保留原 api_key');
   }
 
-  await ok('login：交互输入 api_key 隐藏不回显；后续参数错误中止时不落盘', async () => {
+  await ok('login：导引输入服务器 IP/端口（默认 6060）+ 隐藏 api_key；用户名留空中止不落盘', async () => {
     process.env.HOME = join(tmp, 'homeLoginHidden');
     const input = new FakeInput();
     const output = new FakeOutput();
     const p = main(['login'], {}, { input, output });
     await new Promise((r) => setImmediate(r));
+    input.emit('data', Buffer.from('192.0.2.10\r'));
+    await new Promise((r) => setImmediate(r));
+    input.emit('data', Buffer.from('\r'));
+    await new Promise((r) => setImmediate(r));
     input.emit('data', Buffer.from('k-secret-xyz\r'));
     await new Promise((r) => setImmediate(r));
-    // 服务器地址留空 → invalid_params，不触网
     input.emit('data', Buffer.from('\r'));
-    await assert.rejects(p, /invalid_params/);
+    await assert.rejects(p, /invalid_params: 用户名不能为空/);
     assert.ok(!output.text.includes('k-secret-xyz'), 'api_key 隐藏输入（不回显）');
+    assert.match(output.text, /服务器 IP: /);
+    assert.match(output.text, /服务器端口 \[6060\]: /);
     assert.match(output.text, /API key: /);
+    assert.match(output.text, /用户名: /);
     assert.equal(loadApiKey(knowhubHome()), null, '中止登录不落 api_key');
   });
 

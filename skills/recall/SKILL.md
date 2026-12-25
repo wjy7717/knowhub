@@ -21,6 +21,6 @@ allowedTools:
 
 ## 错误处理（subagent 回报后）
 
-- subagent 回报 `not_logged_in` / `not_configured`：不要弹对话框；仅简短提示用户可运行 `node dist/cli.js login`，然后继续原任务（不阻断回答）。
+- subagent 回报 `not_logged_in` / `not_configured`：不要弹对话框；仅简短提示用户可运行 `node dist/login.js`，然后继续原任务（不阻断回答）。
 - subagent 回报 `no_project_key` / `not_bound`：不要弹对话框；简短说明当前项目尚未绑定知识库（可用 `/knowhub:create` 或 `/knowhub:libs`），然后继续原任务。
 - subagent 返回无相关条目：直接按无相关记忆继续回答，不要编造知识库内容。

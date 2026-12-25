@@ -22,5 +22,5 @@ disable-model-invocation: true
 
 - 入群被拒（403 / 未受邀 / 不存在）：说明需先由该库 owner 用 `/knowhub:share` 邀请，再凭 topic 导入；topic 须为 `grp` 开头。
 - `no_project_key`：用 `ask_user_question` 向用户询问项目名，然后在终端运行一次 `node dist/cli.js project-name <项目名>` 落盘（写入当前项目 `project-name.txt`；workspace 取 `KNOWHUB_WORKSPACE` 否则 cwd），随后重试原工具调用（无需再传 `project`）；临时一次性覆盖仍可显式传 `project: <项目名>`。
-- `not_logged_in` / `not_configured`：不要用对话框收集账号、口令或 api_key；提示用户在终端运行 `node dist/cli.js login`，然后结束。
+- `not_logged_in` / `not_configured`：不要用对话框收集账号、口令或 api_key；提示用户在终端运行 `node dist/login.js`，然后结束。
 - 用户选 `取消`：不调用 `memory_import`，直接结束。

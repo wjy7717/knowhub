@@ -5,7 +5,7 @@
 // - skills/ask：仅用户斜杠调用的入口路由（disable-model-invocation:true，无 allowedTools）；只提示不代触发，地图覆盖 16 命令 + manage/recall。
 // - commands/knowhub/ 16 个命令（相对路径 knowhub/<名>.md → 注册名 /knowhub:<name>，避免与内置 /delete 等裸命令冲突）：
 //   全部 disable-model-invocation:true（模型不可调用）+ frontmatter description + 正文；引用正确工具名与 ask_user_question；
-//   登录引导 node dist/cli.js login；关键流程关键字（预览一次/二次确认/分页 ≤4/二级菜单/不可逆/逻辑删物理删等）。
+//   登录引导 node dist/login.js；关键流程关键字（预览一次/二次确认/分页 ≤4/二级菜单/不可逆/逻辑删物理删等）。
 //   login / delete-account 是 onboarding 例外：不引用 memory_* 工具，改为引导配置自检、终端登录/配置服务器或注销 CLI。
 // 运行：node tests/skills.smoke.mjs
 import assert from 'node:assert/strict';
@@ -135,7 +135,7 @@ ok('manage 正文含写入公约 1–6 与第 7 条（写入手动且预览一�
   // 7 写入手动且预览一次
   assert.match(b, /写入手动且预览一次/);
   // 其他公约
-  assert.match(b, /node dist\/cli\.js login/);
+  assert.match(b, /node dist\/login\.js/);
   assert.match(b, /node dist\/cli\.js project-name/);
   assert.match(b, /no_project_key/);
   assert.match(b, /not_logged_in/);
@@ -178,7 +178,7 @@ ok('recall 正文：派 knowhub-recall subagent（前台）+ 注入上下文 + �
   assert.match(b, /按分类过滤/);
   assert.match(b, /\/knowhub:read/);
   assert.match(b, /共存/);
-  assert.match(b, /node dist\/cli\.js login/);
+  assert.match(b, /node dist\/login\.js/);
 });
 
 const recallAgent = (() => {
@@ -297,10 +297,10 @@ const COMMANDS = {
     onboarding: true,
     tools: [],
     must: [
-      /node dist\/cli\.js check/,
-      /im\.credentials\.json/,
-      /serverUrl/,
-      /node dist\/cli\.js login/,
+      /node dist\/login\.js/,
+      /服务器 IP/,
+      /6060/,
+      /注册/,
       /不要.*对话框|绝不.*对话框/,
       /终端/,
       /\/knowhub:create/,
@@ -351,7 +351,7 @@ for (const [name, spec] of Object.entries(COMMANDS)) {
     assert.match(fm.body, new RegExp(`/knowhub:${name}(\\s|$)`), `${name} 正文标题/引用名与 /knowhub:${name} 对齐`);
     assert.match(fm.body, /ask_user_question/, `${name} 使用 ask_user_question`);
     if (!spec.onboarding) {
-      assert.match(fm.body, /node dist\/cli\.js login/, `${name} 含登录引导`);
+      assert.match(fm.body, /node dist\/login\.js/, `${name} 含登录引导`);
       assert.match(fm.body, /node dist\/cli\.js project-name/, `${name} 含项目名落盘 CLI 引导`);
       assert.match(fm.body, /not_logged_in/, `${name} 处理未登录错误`);
     }

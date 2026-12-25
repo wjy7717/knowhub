@@ -1,10 +1,11 @@
 /**
  * knowhub 登录/登出 CLI（编译为 dist/cli.js，用 `node dist/cli.js login|logout ...` 运行）。
  *
- * - 登录：`node dist/cli.js login [--ws-url U] [--login L] [--api-key K]`
- *   api_key 缺失时可由 env（KNOWHUB_API_KEY）或交互输入提供，存 ~/.qwen/knowhub/config.json；
- *   口令隐藏输入（TTY raw 无回显；非 TTY 可回落 TINODE_PASSWORD），调内置 IM 层 `login()`，
- *   只存 token（凭据不落明文口令）、不打印 password/token/api_key。
+ * - 登录：`node dist/login.js [--ws-url U] [--login L] [--api-key K]`，也可经 `node dist/cli.js login`。
+ *   交互导引依次询问服务器 IP、服务器端口默认 6060（拼成 ws://host:port/v0/channels）、
+ *   api_key 缺失时隐藏输入、用户名与密码；登录 401 时询问是否注册该账号。
+ *   口令与 api_key 隐藏输入（TTY raw 无回显；非 TTY 口令可回落 TINODE_PASSWORD），
+ *   调内置 IM 层 `login()`，只存 token（凭据不落明文口令）、不打印 password/token/api_key。
  * - 注册：`node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]...`
  *   参数解析/隐藏口令/api_key 落盘规则同 login；调内置 IM 层 `register()`（{acc} 建号 + 立即登录），
  *   成功后新账号置为当前 active 账号；服务端错误（409 重名/300 要求验证等）原样透传。
@@ -61,7 +62,7 @@ export interface CliIO {
 
 const USAGE =
   '用法：node dist/cli.js check | ' +
-  'node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
+  'node dist/login.js | node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
   'node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]... | ' +
   'node dist/cli.js delete-account [--uid U] [--ws-url U] [--api-key K] | ' +
   'node dist/cli.js logout [--uid U] | ' +
@@ -195,6 +196,108 @@ function nonEmpty(v: string | undefined): string | undefined {
   return t !== '' ? t : undefined;
 }
 
+const DEFAULT_SERVER_PORT = '6060';
+
+interface ServerEndpoint {
+  host: string;
+  port: string;
+  secure: boolean;
+}
+
+function parseStoredEndpoint(wsUrl: string | null): ServerEndpoint | null {
+  if (!wsUrl) return null;
+  try {
+    const u = new URL(wsUrl);
+    if (u.protocol !== 'ws:' && u.protocol !== 'wss:') return null;
+    if (!u.hostname) return null;
+    return {
+      host: u.hostname,
+      port: u.port || DEFAULT_SERVER_PORT,
+      secure: u.protocol === 'wss:',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function validateServerHost(hostRaw: string): string {
+  const host = hostRaw.trim();
+  if (host === '') throw new Error('invalid_params: 服务器 IP 不能为空');
+  if (/\s/.test(host) || /[/?#@]/.test(host)) {
+    throw new Error(`invalid_params: 服务器 IP 非法（${hostRaw}）`);
+  }
+  return host;
+}
+
+function validateServerPort(portRaw: string): string {
+  const port = portRaw.trim();
+  if (!/^\d+$/.test(port)) throw new Error(`invalid_params: 服务器端口须为 1-65535 的整数（${portRaw}）`);
+  const n = Number(port);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error(`invalid_params: 服务器端口须为 1-65535 的整数（${portRaw}）`);
+  }
+  return String(n);
+}
+
+/** 把服务器 IP 与端口拼成完整连接地址：ws://host:port/v0/channels。 */
+export function buildServerUrl(hostRaw: string, portRaw: string, secure = false): string {
+  const host = validateServerHost(hostRaw);
+  const port = validateServerPort(portRaw);
+  const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  const wsUrl = `${secure ? 'wss' : 'ws'}://${urlHost}:${port}/v0/channels`;
+  try {
+    new URL(wsUrl);
+  } catch {
+    throw new Error(`invalid_params: 服务器 IP 非法（${hostRaw}）`);
+  }
+  return wsUrl;
+}
+
+/**
+ * 服务器地址导引：--ws-url > TINODE_WS_URL > 交互询问服务器 IP / 端口（默认 6060）。
+ * 已有 serverUrl 时先询问是否修改，答否则直接沿用并跳到下一步；非 TTY 无参数时回落已存值。
+ */
+async function resolveAuthServerUrl(
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  home: string,
+  input: HiddenInput,
+  output: HiddenOutput,
+): Promise<string> {
+  const explicit = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+  if (explicit) return explicit;
+  const stored = nonEmpty(loadServerUrl(home) ?? undefined);
+  if (!input.isTTY) {
+    if (stored) return stored;
+    return (await askLine('服务器 IP: ', { input, output })).trim();
+  }
+  const saved = parseStoredEndpoint(stored ?? null);
+  if (saved && stored) {
+    const existingUrl = buildServerUrl(saved.host, saved.port, saved.secure);
+    const ans = await confirmLine(
+      `检测到已配置服务器：${existingUrl}，是否需要修改服务器 IP/端口？[y/N] `,
+      input,
+      output,
+    );
+    if (!/^(y|yes|是)$/i.test(ans)) return existingUrl;
+  }
+  const defaultHost = saved?.host ?? '';
+  const defaultPort = saved?.port ?? DEFAULT_SERVER_PORT;
+  const hostLine = await askLine(
+    defaultHost ? `服务器 IP [${defaultHost}]: ` : '服务器 IP: ',
+    { input, output },
+  );
+  const host = hostLine.trim() || defaultHost;
+  if (!host) throw new Error('invalid_params: 服务器 IP 不能为空');
+  const portLine = await askLine(`服务器端口 [${defaultPort}]: `, { input, output });
+  const port = portLine.trim() || defaultPort;
+  return buildServerUrl(host, port, saved?.secure ?? false);
+}
+
+function isAuthFailure(message: string): boolean {
+  return /^login 失败: 401\b/.test(message) || /authentication failed/i.test(message);
+}
+
 /** 取可重复 `--name value` 的全部值（每次缺值/后跟 `--flag` 视为参数错误）。 */
 function flagValues(argv: string[], name: string): string[] {
   const out: string[] = [];
@@ -209,7 +312,7 @@ function flagValues(argv: string[], name: string): string[] {
   return out;
 }
 
-/** 登录流程：解析 api_key/wsUrl/login/口令 → 调内置 IM 层 `login()` → 打印成功（绝不打印敏感值）。 */
+/** 登录导引：服务器 IP/端口（默认 6060）→ api_key → 用户名 → 密码；登录 401 时询问是否注册。 */
 export async function runLogin(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -219,7 +322,9 @@ export async function runLogin(
   const output = io?.output ?? defaultOutput();
   const home = knowhubHome();
 
-  // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互输入；拿到后存 config.json（均先 trim）
+  const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
+
+  // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互隐藏输入；拿到后存 config.json（均先 trim）
   const storedApiKey = loadApiKey(home);
   let apiKey =
     nonEmpty(flagValue(argv, '--api-key')) ??
@@ -232,37 +337,55 @@ export async function runLogin(
         'invalid_input: 非 TTY 需通过参数或环境变量提供（--ws-url/--login/--api-key）',
       );
     }
-    // api_key 是密钥：隐藏输入（不回显），不像服务器地址/账号那样可见
+    // api_key 是密钥：隐藏输入（不回显）
     apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
   }
   if (!apiKey) throw new Error('invalid_params: api_key 不能为空');
 
-  let wsUrl =
-    nonEmpty(flagValue(argv, '--ws-url')) ??
-    nonEmpty(env.TINODE_WS_URL) ??
-    nonEmpty(loadServerUrl(home) ?? undefined);
-  if (!wsUrl) wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
-  if (!wsUrl) throw new Error('invalid_params: 服务器地址不能为空');
-
   let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
-  if (!loginName) loginName = (await askLine('账号: ', { input, output })).trim();
-  if (!loginName) throw new Error('invalid_params: 账号不能为空');
+  if (!loginName) loginName = (await askLine('用户名: ', { input, output })).trim();
+  if (!loginName) throw new Error('invalid_params: 用户名不能为空');
 
   const envPassword = nonEmpty(env.TINODE_PASSWORD);
-  const password = await readHiddenPassword('口令: ', {
+  const password = await readHiddenPassword('密码: ', {
     input,
     output,
     fallback: envPassword !== undefined ? async () => envPassword : undefined,
   });
-  if (!password) throw new Error('invalid_params: 口令不能为空');
+  if (!password) throw new Error('invalid_params: 密码不能为空');
 
-  const result = await login({ userRoot: home, wsUrl, apiKey, login: loginName, password });
+  let result: { uid: string; token: string; expires?: string };
+  try {
+    result = await login({ userRoot: home, wsUrl, apiKey, login: loginName, password });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    // Tinode basic 登录对「账号不存在」与「密码错误」返回同一个 401；交互时询问是否注册，交由 409 区分已存在。
+    if (!input.isTTY || !isAuthFailure(message)) throw e;
+    const ans = await confirmLine(
+      '登录失败：账号不存在或密码错误。是否注册该账号？[y/N] ',
+      input,
+      output,
+    );
+    if (!/^y(es)?$/i.test(ans)) throw e;
+    try {
+      const reg = await register({ userRoot: home, wsUrl, apiKey, login: loginName, password });
+      if (apiKey !== storedApiKey) saveApiKey(home, apiKey);
+      output.write(`注册成功：${loginName} -> ${reg.uid}\n`);
+      return;
+    } catch (re) {
+      const regMsg = re instanceof Error ? re.message : String(re);
+      if (/^acc 失败: 409\b/.test(regMsg)) {
+        throw new Error(`账号已存在，注册未完成：${regMsg}；请核对密码后重新登录`);
+      }
+      throw re;
+    }
+  }
   // 只在登录成功后落盘 api_key：中止/失败的登录不覆盖已存 config.json
   if (apiKey !== storedApiKey) saveApiKey(home, apiKey);
   output.write(`登录成功：${loginName} -> ${result.uid}\n`);
 }
 
-/** 注册流程：解析 api_key/wsUrl/login/口令（可选 --tag）→ 调内置 IM 层 `register()` → 打印成功（绝不打印敏感值）。 */
+/** 注册导引：服务器 IP/端口（默认 6060）→ api_key → 用户名 → 密码（可选 --tag）→ 调内置 IM 层 `register()`。 */
 export async function runRegister(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -271,6 +394,8 @@ export async function runRegister(
   const input = io?.input ?? defaultInput();
   const output = io?.output ?? defaultOutput();
   const home = knowhubHome();
+
+  const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
 
   // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互输入（与 login 一致）
   const storedApiKey = loadApiKey(home);
@@ -289,27 +414,20 @@ export async function runRegister(
   }
   if (!apiKey) throw new Error('invalid_params: api_key 不能为空');
 
-  let wsUrl =
-    nonEmpty(flagValue(argv, '--ws-url')) ??
-    nonEmpty(env.TINODE_WS_URL) ??
-    nonEmpty(loadServerUrl(home) ?? undefined);
-  if (!wsUrl) wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
-  if (!wsUrl) throw new Error('invalid_params: 服务器地址不能为空');
-
   let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
-  if (!loginName) loginName = (await askLine('账号: ', { input, output })).trim();
-  if (!loginName) throw new Error('invalid_params: 账号不能为空');
+  if (!loginName) loginName = (await askLine('用户名: ', { input, output })).trim();
+  if (!loginName) throw new Error('invalid_params: 用户名不能为空');
 
   const tagList = flagValues(argv, '--tag').map((t) => t.trim());
   if (tagList.some((t) => t === '')) throw new Error('invalid_params: --tag 不能为空');
 
   const envPassword = nonEmpty(env.TINODE_PASSWORD);
-  const password = await readHiddenPassword('口令: ', {
+  const password = await readHiddenPassword('密码: ', {
     input,
     output,
     fallback: envPassword !== undefined ? async () => envPassword : undefined,
   });
-  if (!password) throw new Error('invalid_params: 口令不能为空');
+  if (!password) throw new Error('invalid_params: 密码不能为空');
 
   const result = await register({
     userRoot: home,
@@ -373,7 +491,7 @@ export async function runLogout(
     return;
   }
   logout(home, target.uid);
-  output.write(`已登出 ${target.uid}。重新登录请运行 node dist/cli.js login\n`);
+  output.write(`已登出 ${target.uid}。重新登录请运行 node dist/login.js\n`);
 }
 
 /** 注销账号流程：定位账号（--uid 否则 active）→ 摘要 + 不可逆警告 → TTY 二次确认 → 隐藏口令重验 → 调 `deleteAccount()`。 */

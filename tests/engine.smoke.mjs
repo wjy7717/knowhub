@@ -84,7 +84,7 @@ try {
     ok('无 config.json → engineOptions 抛 not_configured 指向登录 CLI', () => {
       assert.throws(() => engineOptions(ws), (e) => {
         assert.match(e.message, /not_configured/);
-        assert.match(e.message, /node dist\/cli\.js login/);
+        assert.match(e.message, /node dist\/login\.js/);
         return true;
       });
       assert.equal(existsSync(join(knowhubHome(), 'im.user.db')), false, '不得创建库文件');
@@ -100,7 +100,7 @@ try {
     ok('有 api_key 无账号 → engineOptions 抛 not_logged_in 指向登录 CLI 且不落库', () => {
       assert.throws(() => engineOptions(ws), (e) => {
         assert.match(e.message, /not_logged_in/);
-        assert.match(e.message, /node dist\/cli\.js login/);
+        assert.match(e.message, /node dist\/login\.js/);
         return true;
       });
       assert.equal(existsSync(join(knowhubHome(), 'im.user.db')), false, '无账号时不得创建 im.user.db');
@@ -164,7 +164,7 @@ try {
         assert.match(e.message, /not_configured/);
         assert.match(e.message, /im\.credentials\.json/);
         assert.match(e.message, /serverUrl/);
-        assert.match(e.message, /node dist\/cli\.js login/);
+        assert.match(e.message, /node dist\/login\.js/);
         return true;
       });
       assert.equal(existsSync(join(rootE, 'im.credentials.json')), false, '不得自动创建 im.credentials.json');

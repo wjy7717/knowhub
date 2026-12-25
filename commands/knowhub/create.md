@@ -23,6 +23,6 @@ disable-model-invocation: true
 
 ## 错误处理
 
-- `not_logged_in` / `not_configured`：不要用对话框收集账号、口令或 api_key；提示用户在终端运行 `node dist/cli.js login`（口令隐藏输入、只存 token），然后结束。
+- `not_logged_in` / `not_configured`：不要用对话框收集账号、口令或 api_key；提示用户在终端运行 `node dist/login.js`（口令隐藏输入、只存 token），然后结束。
 - 项目键自动取 git origin → `project-name.txt` → 工作区目录名，**一般不再报 `no_project_key`**（仅目录名退化才报）；若报或想自定义项目名：用 `ask_user_question` 问名后在终端运行一次 `node dist/cli.js project-name <项目名>` 落盘（workspace 取 `KNOWHUB_WORKSPACE` 否则 cwd），随后重试（无需再传 `project`）；临时覆盖仍可显式传 `project: <项目名>`。
 - 用户选 `取消`：不做任何调用，直接结束。

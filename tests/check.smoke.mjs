@@ -60,7 +60,7 @@ const seed = (homeName, { apiKey, serverUrl, accounts = [] } = {}) => {
 };
 
 try {
-  await ok('空配置：结论需要配置服务器，引导配置 im.credentials.json 的 serverUrl 或 login --ws-url', () => {
+  await ok('空配置：结论需要配置服务器，引导运行纯 TS 登录导引程序', () => {
     seed('empty');
     const result = checkConfig();
     assert.equal(result.action, 'configure_server');
@@ -71,9 +71,9 @@ try {
     const text = renderCheck(result);
     assert.match(text, /结论：需要配置服务器/);
     assert.match(text, /im\.credentials\.json/);
-    assert.match(text, /serverUrl/);
-    assert.match(text, /ws:\/\/host:port\/v0\/channels/);
-    assert.match(text, /node dist\/cli\.js login --ws-url/);
+    assert.match(text, /node dist\/login\.js/);
+    assert.match(text, /服务器 IP/);
+    assert.match(text, /6060/);
     assert.match(text, /node dist\/cli\.js check/);
   });
 
@@ -95,7 +95,7 @@ try {
     assert.equal(result.items.account.ok, false);
     const text = renderCheck(result);
     assert.match(text, /结论：需要登录/);
-    assert.match(text, /在终端运行：node dist\/cli\.js login/);
+    assert.match(text, /在终端运行：node dist\/login\.js/);
   });
 
   await ok('服务器地址 + api_key 但无账号：结论需要登录', () => {
