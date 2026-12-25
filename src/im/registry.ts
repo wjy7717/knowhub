@@ -3,16 +3,18 @@
  * 两库同构：用户级 `im.user.db`（accounts）与项目级 `im.project.db`
  * （groups/memberships/cursors/subscriptions）均建表、按约定分用。
  * 身份一律用 Tinode uid（登录协议给出），幂等建表。
- * accounts 表照 tindroid AccountDb 策略：uid 唯一 + host_uri 绑定 + last_active 标记上次登录账号。
+ * accounts 表照 tindroid AccountDb 策略：uid 唯一 + last_active 标记上次登录账号；
+ * 服务器地址与 token 同存于用户级 im.credentials.json（serverUrl），不随账号表存储。
  */
 
 import { DatabaseSync } from 'node:sqlite';
+import { basename, dirname } from 'node:path';
+import { saveServerUrl } from './config.js';
 import { assertSubscriptionTopic, type Subscriptions } from './subscriptions.js';
 
 /** 本地登录账号（登录结果，不是用户配置的身份）。 */
 export interface AccountRecord {
   uid: string;
-  host_uri: string;
   last_active: number;
 }
 
@@ -26,8 +28,7 @@ export interface GroupRecord {
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS accounts(
-  uid TEXT PRIMARY KEY, host_uri TEXT NOT NULL, last_active INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS accounts_active ON accounts(last_active);
+  uid TEXT PRIMARY KEY, last_active INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS groups(
   group_id TEXT PRIMARY KEY, tinode_topic TEXT NOT NULL, project TEXT,
   title TEXT, created_by TEXT);
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS cursors(
 CREATE TABLE IF NOT EXISTS subscriptions(
   topic TEXT PRIMARY KEY, kind TEXT NOT NULL);
 `;
+
+const ACCOUNTS_INDEX = 'CREATE INDEX IF NOT EXISTS accounts_active ON accounts(last_active);';
 
 /** 旧项目库的 messages 表在取消消息缓存后不再需要，打开时删除残留表。 */
 const DROP_MESSAGES = 'DROP TABLE IF EXISTS messages;';
@@ -50,7 +53,44 @@ export class Registry {
     this.db.exec('PRAGMA journal_mode=WAL');
     this.db.exec('PRAGMA busy_timeout=5000');
     this.db.exec(SCHEMA);
+    this.migrateLegacyAccounts(dbPath);
+    this.db.exec(ACCOUNTS_INDEX);
     this.db.exec(DROP_MESSAGES);
+  }
+
+  /**
+   * 旧用户库 accounts 含 host_uri；服务器地址已移至同目录 im.credentials.json 的 serverUrl。
+   * 迁移前把旧 host_uri 写入凭据文件，再移除宿主列，保持 accounts 只记录 uid/last_active。
+   */
+  private migrateLegacyAccounts(dbPath: string): void {
+    const cols = this.db.prepare('PRAGMA table_info(accounts)').all() as Array<{ name?: unknown }>;
+    if (!cols.some((c) => String(c.name) === 'host_uri')) return;
+    const row = this.db
+      .prepare(
+        `SELECT host_uri FROM accounts
+         WHERE host_uri IS NOT NULL AND TRIM(host_uri) <> ''
+         ORDER BY last_active DESC LIMIT 1`,
+      )
+      .get() as { host_uri?: unknown } | undefined;
+    const legacy = typeof row?.host_uri === 'string' ? row.host_uri.trim() : '';
+    if (legacy && basename(dbPath) === 'im.user.db') {
+      saveServerUrl(dirname(dbPath), legacy);
+    }
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec(
+        'CREATE TABLE accounts_new(uid TEXT PRIMARY KEY, last_active INTEGER NOT NULL DEFAULT 0)',
+      );
+      this.db.exec(
+        'INSERT INTO accounts_new(uid, last_active) SELECT uid, COALESCE(last_active, 0) FROM accounts',
+      );
+      this.db.exec('DROP TABLE accounts');
+      this.db.exec('ALTER TABLE accounts_new RENAME TO accounts');
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   close(): void {
@@ -59,17 +99,17 @@ export class Registry {
 
   // ---- accounts（照 tindroid addOrActivateAccount / getActiveAccount）----
 
-  /** 登录成功后调用：先全部去活，再按 uid 置活（不存在则插入）。host 与账号绑定。 */
-  addOrActivateAccount(uid: string, hostUri: string): void {
+  /** 登录成功后调用：先全部去活，再按 uid 置活（不存在则插入）。 */
+  addOrActivateAccount(uid: string): void {
     this.db.exec('BEGIN');
     try {
       this.db.exec('UPDATE accounts SET last_active=0');
       this.db
         .prepare(
-          `INSERT INTO accounts(uid, host_uri, last_active) VALUES(?,?,1)
+          `INSERT INTO accounts(uid, last_active) VALUES(?,1)
            ON CONFLICT(uid) DO UPDATE SET last_active=1`,
         )
-        .run(uid, hostUri);
+        .run(uid);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -80,7 +120,6 @@ export class Registry {
   private rowToAccount(r: Record<string, unknown>): AccountRecord {
     return {
       uid: String(r.uid),
-      host_uri: String(r.host_uri),
       last_active: Number(r.last_active ?? 0),
     };
   }
@@ -93,11 +132,6 @@ export class Registry {
   getAccount(uid: string): AccountRecord | null {
     const r = this.db.prepare('SELECT * FROM accounts WHERE uid=?').get(uid);
     return r ? this.rowToAccount(r as Record<string, unknown>) : null;
-  }
-
-  /** 改账号绑定的服务器地址（重登或宿主改服务器时用）。 */
-  setAccountHost(uid: string, hostUri: string): void {
-    this.db.prepare('UPDATE accounts SET host_uri=? WHERE uid=?').run(hostUri, uid);
   }
 
   /** 登出：删除账号记录（凭据文件由调用方删除）。 */

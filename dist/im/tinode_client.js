@@ -46,6 +46,12 @@ export function parseWsUrl(wsUrl) {
     catch {
         throw new Error(`invalid_params: wsUrl 非法（${wsUrl}）`);
     }
+    if (u.protocol !== 'ws:' && u.protocol !== 'wss:') {
+        throw new Error(`invalid_params: wsUrl 协议须为 ws:// 或 wss://（${wsUrl}）`);
+    }
+    if (!u.host) {
+        throw new Error(`invalid_params: wsUrl 缺少主机（${wsUrl}）`);
+    }
     return { host: u.host, secure: u.protocol === 'wss:' };
 }
 export function commCodeText(e) {

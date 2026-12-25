@@ -16,8 +16,8 @@
 //
 // 播种目标（knowhub 用户级根 = <home>/.qwen/knowhub）：
 //   config.json         api_key（saveApiKey，0600）
-//   im.credentials.json token（saveCredentials，0600；只存 token，不落口令）
-//   im.user.db          accounts 行（addOrActivateAccount + setAccountHost；qwen 置 active）
+//   im.credentials.json serverUrl（saveServerUrl）+ token（saveCredentials，0600；只存 token，不落口令）
+//   im.user.db          accounts 行（addOrActivateAccount；qwen 置 active）
 // 绝不触碰真实 ~/.qwen/knowhub 或真实项目目录；seedHome 首行即拒绝把 targetHome 指向真实 home。
 
 import { createHmac } from 'node:crypto';
@@ -31,6 +31,7 @@ import {
   loadCredentials,
   login,
   saveCredentials,
+  saveServerUrl,
   userPaths,
 } from '../dist/im/index.js';
 import { saveApiKey } from '../dist/paths.js';
@@ -176,6 +177,7 @@ export async function seedHome(home, opts = {}) {
 
   saveApiKey(knowhubDir, apiKey);
   const paths = userPaths(knowhubDir);
+  saveServerUrl(knowhubDir, wsUrl);
   const resolved = [];
   for (const acc of specs) {
     if (acc.source === 'login') {
@@ -198,11 +200,10 @@ export async function seedHome(home, opts = {}) {
   const reg = new Registry(paths.db);
   try {
     for (const a of resolved) {
-      reg.addOrActivateAccount(a.uid, wsUrl);
-      reg.setAccountHost(a.uid, wsUrl);
+      reg.addOrActivateAccount(a.uid);
     }
     const primary = resolved.find((a) => a.key === 'primary');
-    if (primary) reg.addOrActivateAccount(primary.uid, wsUrl); // primary 置 active
+    if (primary) reg.addOrActivateAccount(primary.uid); // primary 置 active
   } finally {
     reg.close();
   }
@@ -226,11 +227,11 @@ export function seedConfigOnly(home, opts = {}) {
 }
 
 /** 切换 im.user.db 里的 active 账号（跨进程共享；构造新 engine 前调用）。 */
-export function setActiveAccount(home, uid, wsUrl = DEFAULT_WS_URL) {
+export function setActiveAccount(home, uid) {
   const knowhubDir = join(resolve(home), '.qwen', 'knowhub');
   const reg = new Registry(userPaths(knowhubDir).db);
   try {
-    reg.addOrActivateAccount(uid, wsUrl);
+    reg.addOrActivateAccount(uid);
   } finally {
     reg.close();
   }

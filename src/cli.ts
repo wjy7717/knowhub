@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import {
   Registry,
   loadCredentials,
+  loadServerUrl,
   login,
   logout,
   register,
@@ -37,6 +38,7 @@ import {
   type AccountRecord,
 } from './im/index.js';
 import { atomicWriteFile, knowhubHome, loadApiKey, projectRoot, saveApiKey } from './paths.js';
+import { runCheck } from './check.js';
 import { setProjectName } from './state.js';
 import { setDisplay } from './status.js';
 
@@ -58,7 +60,8 @@ export interface CliIO {
 }
 
 const USAGE =
-  '用法：node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
+  '用法：node dist/cli.js check | ' +
+  'node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
   'node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]... | ' +
   'node dist/cli.js delete-account [--uid U] [--ws-url U] [--api-key K] | ' +
   'node dist/cli.js logout [--uid U] | ' +
@@ -234,7 +237,10 @@ export async function runLogin(
   }
   if (!apiKey) throw new Error('invalid_params: api_key 不能为空');
 
-  let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+  let wsUrl =
+    nonEmpty(flagValue(argv, '--ws-url')) ??
+    nonEmpty(env.TINODE_WS_URL) ??
+    nonEmpty(loadServerUrl(home) ?? undefined);
   if (!wsUrl) wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
   if (!wsUrl) throw new Error('invalid_params: 服务器地址不能为空');
 
@@ -283,7 +289,10 @@ export async function runRegister(
   }
   if (!apiKey) throw new Error('invalid_params: api_key 不能为空');
 
-  let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+  let wsUrl =
+    nonEmpty(flagValue(argv, '--ws-url')) ??
+    nonEmpty(env.TINODE_WS_URL) ??
+    nonEmpty(loadServerUrl(home) ?? undefined);
   if (!wsUrl) wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
   if (!wsUrl) throw new Error('invalid_params: 服务器地址不能为空');
 
@@ -353,7 +362,10 @@ export async function runLogout(
   } catch {
     /* 凭据文件缺失/损坏时只显示 (未知)，不阻止登出 */
   }
-  output.write(`即将登出账号：${loginName || '(未知)'} (${target.uid}) @ ${target.host_uri}\n`);
+  const serverUrl = loadServerUrl(home);
+  output.write(
+    `即将登出账号：${loginName || '(未知)'} (${target.uid})${serverUrl ? ` @ ${serverUrl}` : ''}\n`,
+  );
   output.write('这是用户级操作：删除本地 token 与账号记录，影响所有项目；运行中的会话重启后才生效。\n');
   const ans = await confirmLine('确认登出？[y/N] ', input, output);
   if (!/^y(es)?$/i.test(ans)) {
@@ -420,7 +432,14 @@ export async function runDeleteAccount(
   if (!apiKey) throw new Error('invalid_params: api_key 不能为空');
 
   const wsUrl =
-    nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL) ?? target.host_uri;
+    nonEmpty(flagValue(argv, '--ws-url')) ??
+    nonEmpty(env.TINODE_WS_URL) ??
+    nonEmpty(loadServerUrl(home) ?? undefined);
+  if (!wsUrl) {
+    throw new Error(
+      `invalid_params: 缺少服务器地址（--ws-url / TINODE_WS_URL / ${userPaths(home).credentials} 的 serverUrl）`,
+    );
+  }
 
   output.write(`即将注销账号：${loginName} (${target.uid}) @ ${wsUrl}\n`);
   output.write(
@@ -542,13 +561,14 @@ export async function runProjectName(
   );
 }
 
-/** CLI 入口（可测试 import）：`login` / `register` / `delete-account` / `logout` / `statusline-install` / `statusline-display` / `project-name`。 */
+/** CLI 入口（可测试 import）：`check` / `login` / `register` / `delete-account` / `logout` / `statusline-install` / `statusline-display` / `project-name`。 */
 export async function main(
   argv: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,
   io?: CliIO,
 ): Promise<void> {
   const cmd = argv[0];
+  if (cmd === 'check') return runCheck(argv.slice(1), env, io);
   if (cmd === 'login') return runLogin(argv.slice(1), env, io);
   if (cmd === 'register') return runRegister(argv.slice(1), env, io);
   if (cmd === 'delete-account') return runDeleteAccount(argv.slice(1), env, io);

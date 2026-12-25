@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { loadCredentials, projectPaths, userPaths, type ProjectPaths } from './config.js';
+import { loadCredentials, loadServerUrl, projectPaths, userPaths, type ProjectPaths } from './config.js';
 import { Registry, type AccountRecord } from './registry.js';
 import { assertSubscriptionTopic, EMPTY_SUBSCRIPTIONS, type Subscriptions } from './subscriptions.js';
 import { TinodeClient } from './tinode_client.js';
@@ -95,6 +95,12 @@ export class AgentApp {
       );
     }
     this.account = account;
+    const wsUrl = loadServerUrl(opts.userRoot);
+    if (!wsUrl) {
+      throw new Error(
+        `not_configured: 缺少服务器地址（${user.credentials} 的 serverUrl），请先完成登录或在该文件配置服务器地址`,
+      );
+    }
     this.registry = new Registry(user.db);
 
     const projectRoot =
@@ -106,7 +112,7 @@ export class AgentApp {
 
     const creds = loadCredentials(user.credentials, account.uid);
     this.client = new TinodeClient({
-      wsUrl: account.host_uri,
+      wsUrl,
       apiKey: this.apiKey,
       token: creds?.token,
       ua: projectRoot ? `knowhub/0.1 (${basename(projectRoot)})` : 'knowhub/0.1',
@@ -171,7 +177,7 @@ export class AgentApp {
       throw new Error(`account_mismatch: 凭据登录得到 ${uid}，与账号记录 ${this.account.uid} 不符，请重新登录`);
     }
     // 登记登录结果（照 tindroid addOrActivateAccount）：置为上次登录账号。
-    this.registry.addOrActivateAccount(uid, this.account.host_uri);
+    this.registry.addOrActivateAccount(uid);
     // 离线恢复：只挂 me + 本项目订阅表的订阅项，按项目游标补拉缺口。
     await this.attachSubscriptions();
   }

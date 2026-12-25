@@ -8,7 +8,7 @@
  */
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { AgentApp, Registry, userPaths } from './im/index.js';
+import { AgentApp, Registry, loadServerUrl, userPaths } from './im/index.js';
 import { knowhubHome, loadApiKey, projectRoot } from './paths.js';
 import { configureStatus, onMessage } from './status.js';
 const LOGIN_HINT = '请先运行 node dist/cli.js login';
@@ -39,6 +39,10 @@ export function engineOptions(workspace) {
     }
     if (!hasAccount) {
         throw new Error(`not_logged_in: 尚无登录账号，${LOGIN_HINT}`);
+    }
+    const serverUrl = loadServerUrl(home);
+    if (!serverUrl) {
+        throw new Error(`not_configured: 缺少服务器地址（${userPaths(home).credentials} 的 serverUrl），${LOGIN_HINT} 或在文件中写入服务器地址`);
     }
     const project = projectRoot(workspace);
     configureStatus(project);

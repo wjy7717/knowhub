@@ -4,7 +4,13 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Registry, userPaths } from '../dist/im/index.js';
+import {
+  Registry,
+  loadServerUrl,
+  saveCredentials,
+  saveServerUrl,
+  userPaths,
+} from '../dist/im/index.js';
 import { knowhubHome, loadApiKey, projectRoot, saveApiKey } from '../dist/paths.js';
 import { currentUid, engineOptions, getEngine } from '../dist/engine.js';
 
@@ -48,6 +54,29 @@ try {
     assert.throws(() => saveApiKey(join(tmp, 'emptyhome'), '  '), /api_key|invalid_params/);
   });
 
+  ok('saveServerUrl 写 im.credentials.json（serverUrl 与 token 同文件，0600）；loadServerUrl 缺失/空 → null', () => {
+    const home = join(tmp, 'server-url-home');
+    assert.equal(loadServerUrl(home), null);
+    saveServerUrl(home, '  ws://127.0.0.1:6060/v0/channels  ');
+    const file = userPaths(home).credentials;
+    assert.equal(file, join(home, 'im.credentials.json'));
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+      serverUrl: 'ws://127.0.0.1:6060/v0/channels',
+      accounts: {},
+    });
+    assert.equal(loadServerUrl(home), 'ws://127.0.0.1:6060/v0/channels');
+    saveCredentials(file, 'usr1', { login: 'alice', token: 'tok' });
+    assert.equal(loadServerUrl(home), 'ws://127.0.0.1:6060/v0/channels', '写 token 不丢 serverUrl');
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+      serverUrl: 'ws://127.0.0.1:6060/v0/channels',
+      accounts: { usr1: { login: 'alice', token: 'tok' } },
+    });
+    assert.throws(() => saveServerUrl(home, '  '), /invalid_params/);
+    assert.throws(() => saveServerUrl(home, 'ws://a\nws://b'), /invalid_params/);
+    assert.equal(loadServerUrl(home), 'ws://127.0.0.1:6060/v0/channels', '失败不覆盖已存值');
+  });
+
   // ---- 无 config.json → not_configured（指向登录 CLI） ----
   {
     const homeB = join(tmp, 'homeB');
@@ -86,9 +115,10 @@ try {
     const rootD = knowhubHome();
     mkdirSync(rootD, { recursive: true });
     const reg = new Registry(userPaths(rootD).db);
-    reg.addOrActivateAccount('usrTest1', 'ws://127.0.0.1:6060/v0/channels');
+    reg.addOrActivateAccount('usrTest1');
     reg.close();
     saveApiKey(rootD, 'key-d');
+    saveServerUrl(rootD, 'ws://127.0.0.1:6060/v0/channels');
 
     const wsD = join(tmp, 'wsD');
     ok('播种账号 → engineOptions 返回 userRoot/projectRoot/apiKey/onMessage', () => {
@@ -111,9 +141,33 @@ try {
       assert.equal(currentUid(fakeApp), 'usrTest1');
     });
 
-    ok('engineOptions 不写凭据等额外文件', () => {
+    ok('engineOptions 不写凭据条目（im.credentials.json 仅有 serverUrl）', () => {
       assert.equal(existsSync(join(knowhubHome(), 'config.json')), true);
-      assert.equal(existsSync(join(knowhubHome(), 'im.credentials.json')), false);
+      const creds = JSON.parse(readFileSync(join(knowhubHome(), 'im.credentials.json'), 'utf8'));
+      assert.deepEqual(creds.accounts, {});
+    });
+  }
+
+  // ---- 有 api_key + 账号但缺 serverUrl → not_configured ----
+  {
+    const homeE = join(tmp, 'homeE');
+    process.env.HOME = homeE;
+    const rootE = knowhubHome();
+    mkdirSync(rootE, { recursive: true });
+    const reg = new Registry(userPaths(rootE).db);
+    reg.addOrActivateAccount('usrNoUrl');
+    reg.close();
+    saveApiKey(rootE, 'key-e');
+
+    ok('有账号但缺 serverUrl → engineOptions 抛 not_configured 指向配置服务器地址', () => {
+      assert.throws(() => engineOptions(join(tmp, 'wsE')), (e) => {
+        assert.match(e.message, /not_configured/);
+        assert.match(e.message, /im\.credentials\.json/);
+        assert.match(e.message, /serverUrl/);
+        assert.match(e.message, /node dist\/cli\.js login/);
+        return true;
+      });
+      assert.equal(existsSync(join(rootE, 'im.credentials.json')), false, '不得自动创建 im.credentials.json');
     });
   }
 } catch (e) {

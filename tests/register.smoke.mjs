@@ -3,10 +3,10 @@
 // 运行：cd knowhub && npm run build && node tests/register.smoke.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Registry, loadCredentials, register, userPaths } from '../dist/im/index.js';
+import { Registry, loadCredentials, loadServerUrl, register, userPaths } from '../dist/im/index.js';
 import { main, runRegister } from '../dist/cli.js';
 import { knowhubHome, loadApiKey } from '../dist/paths.js';
 import { startMockTinodeWs } from './helpers/mock-tinode-ws.mjs';
@@ -105,7 +105,7 @@ try {
           assert.equal('cred' in acc, false);
         },
       );
-      await ok('register 落盘：凭据 0600 存 login/token/expires + accounts 行置 active', () => {
+      await ok('register 落盘：凭据 0600（im.credentials.json 含 serverUrl + token）+ accounts 行置 active', () => {
         const paths = userPaths(root);
         assert.equal(statSync(paths.credentials).mode & 0o777, 0o600);
         assert.deepEqual(loadCredentials(paths.credentials, 'usrMock01'), {
@@ -113,11 +113,14 @@ try {
           token: 'tok-mock-01',
           expires: '2030-01-01',
         });
+        assert.equal(loadServerUrl(root), mock.url);
+        const raw = JSON.parse(readFileSync(paths.credentials, 'utf8'));
+        assert.equal(raw.serverUrl, mock.url);
+        assert.equal(raw.accounts.usrMock01.token, 'tok-mock-01');
         const reg = new Registry(paths.db);
         try {
           const a = reg.getActiveAccount();
           assert.equal(a?.uid, 'usrMock01');
-          assert.equal(a?.host_uri, mock.url);
         } finally {
           reg.close();
         }
@@ -230,6 +233,7 @@ try {
         );
         const root = knowhubHome();
         assert.equal(loadApiKey(root), 'cli-key');
+        assert.equal(loadServerUrl(root), mock.url);
         const paths = userPaths(root);
         assert.equal(loadCredentials(paths.credentials, 'usrMock01')?.login, 'cli-user');
         const reg = new Registry(paths.db);

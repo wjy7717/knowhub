@@ -16,8 +16,9 @@ disable-model-invocation: true
 
 先有账号、先登录，才能建库读写。凭据一律在终端隐藏输入，**不进对话框**。
 
-- 还没有账号 → `/knowhub:register`（引导终端 `node dist/cli.js register`，`{acc}` 建号并立即登录）。
-- 已有账号、未登录 → 终端 `node dist/cli.js login`（工具报 `not_logged_in` / `not_configured` 时走这里）。
+- 配置检查 / 登录引导 → `/knowhub:login`（先跑 `node dist/cli.js check`，按结果引导配置服务器或终端运行 `node dist/cli.js login`）。
+- 已有账号、未登录 → 终端 `node dist/cli.js login`（也可先跑 `node dist/cli.js check` 看缺什么；服务器地址与用户 token 同存 `~/.qwen/knowhub/im.credentials.json`）。
+- 尚无账号 → 终端 `node dist/cli.js register`（`{acc}` 建号并立即登录，同样隐藏输入）。
 - 登出（清本地 token，影响所有项目）→ 终端 `node dist/cli.js logout`（TTY 二次确认）。
 - 注销账号（**不可逆**，删服务端账号及其群与全部消息）→ `/knowhub:delete-account`（引导终端 `node dist/cli.js delete-account`）。
 
@@ -72,7 +73,7 @@ disable-model-invocation: true
 
 | 报错 | 入口 |
 |---|---|
-| `not_configured` / `not_logged_in` | 终端 `node dist/cli.js login`（无账号先 `/knowhub:register`） |
+| `not_configured` / `not_logged_in` | `/knowhub:login`（先 `node dist/cli.js check`，或终端 `node dist/cli.js login`） |
 | `no_project_key` | 终端 `node dist/cli.js project-name <项目名>` |
 | `not_bound` | `/knowhub:create` 或 `/knowhub:libs` |
 | `403` / 需 D 权限 | `/knowhub:access`（owner 授权） |

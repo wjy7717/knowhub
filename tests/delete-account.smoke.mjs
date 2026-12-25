@@ -6,7 +6,14 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Registry, loadCredentials, saveCredentials, userPaths, deleteAccount } from '../dist/im/index.js';
+import {
+  Registry,
+  loadCredentials,
+  saveCredentials,
+  saveServerUrl,
+  userPaths,
+  deleteAccount,
+} from '../dist/im/index.js';
 import { main, runDeleteAccount } from '../dist/cli.js';
 import { knowhubHome } from '../dist/paths.js';
 import { startMockTinodeWs } from './helpers/mock-tinode-ws.mjs';
@@ -59,10 +66,11 @@ function seedUserRoot(root, { uid, login, token, hostUri }) {
   const paths = userPaths(root);
   const reg = new Registry(paths.db);
   try {
-    reg.addOrActivateAccount(uid, hostUri);
+    reg.addOrActivateAccount(uid);
   } finally {
     reg.close();
   }
+  if (hostUri) saveServerUrl(root, hostUri);
   saveCredentials(paths.credentials, uid, { login, token });
   return paths;
 }
@@ -303,10 +311,11 @@ try {
     mkdirSync(rootNC, { recursive: true });
     const reg = new Registry(userPaths(rootNC).db);
     try {
-      reg.addOrActivateAccount('usrNoCred', 'ws://127.0.0.1:1/v0/channels');
+      reg.addOrActivateAccount('usrNoCred');
     } finally {
       reg.close();
     }
+    saveServerUrl(rootNC, 'ws://127.0.0.1:1/v0/channels');
     await rejects(
       'CLI delete-account 账号缺少凭据 login → not_found 且不联网',
       () =>

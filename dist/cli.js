@@ -25,11 +25,13 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Registry, loadCredentials, login, logout, register, deleteAccount, userPaths, } from './im/index.js';
+import { Registry, loadCredentials, loadServerUrl, login, logout, register, deleteAccount, userPaths, } from './im/index.js';
 import { atomicWriteFile, knowhubHome, loadApiKey, projectRoot, saveApiKey } from './paths.js';
+import { runCheck } from './check.js';
 import { setProjectName } from './state.js';
 import { setDisplay } from './status.js';
-const USAGE = '用法：node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
+const USAGE = '用法：node dist/cli.js check | ' +
+    'node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
     'node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]... | ' +
     'node dist/cli.js delete-account [--uid U] [--ws-url U] [--api-key K] | ' +
     'node dist/cli.js logout [--uid U] | ' +
@@ -172,7 +174,9 @@ export async function runLogin(argv, env = process.env, io) {
     }
     if (!apiKey)
         throw new Error('invalid_params: api_key 不能为空');
-    let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+    let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ??
+        nonEmpty(env.TINODE_WS_URL) ??
+        nonEmpty(loadServerUrl(home) ?? undefined);
     if (!wsUrl)
         wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
     if (!wsUrl)
@@ -215,7 +219,9 @@ export async function runRegister(argv, env = process.env, io) {
     }
     if (!apiKey)
         throw new Error('invalid_params: api_key 不能为空');
-    let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+    let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ??
+        nonEmpty(env.TINODE_WS_URL) ??
+        nonEmpty(loadServerUrl(home) ?? undefined);
     if (!wsUrl)
         wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
     if (!wsUrl)
@@ -281,7 +287,8 @@ export async function runLogout(argv, _env = process.env, io) {
     catch {
         /* 凭据文件缺失/损坏时只显示 (未知)，不阻止登出 */
     }
-    output.write(`即将登出账号：${loginName || '(未知)'} (${target.uid}) @ ${target.host_uri}\n`);
+    const serverUrl = loadServerUrl(home);
+    output.write(`即将登出账号：${loginName || '(未知)'} (${target.uid})${serverUrl ? ` @ ${serverUrl}` : ''}\n`);
     output.write('这是用户级操作：删除本地 token 与账号记录，影响所有项目；运行中的会话重启后才生效。\n');
     const ans = await confirmLine('确认登出？[y/N] ', input, output);
     if (!/^y(es)?$/i.test(ans)) {
@@ -338,7 +345,12 @@ export async function runDeleteAccount(argv, env = process.env, io) {
     }
     if (!apiKey)
         throw new Error('invalid_params: api_key 不能为空');
-    const wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL) ?? target.host_uri;
+    const wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ??
+        nonEmpty(env.TINODE_WS_URL) ??
+        nonEmpty(loadServerUrl(home) ?? undefined);
+    if (!wsUrl) {
+        throw new Error(`invalid_params: 缺少服务器地址（--ws-url / TINODE_WS_URL / ${userPaths(home).credentials} 的 serverUrl）`);
+    }
     output.write(`即将注销账号：${loginName} (${target.uid}) @ ${wsUrl}\n`);
     output.write('不可逆：将删除服务端账号、其名下群与全部消息、所有订阅关系；本地凭据与账号记录一并删除。\n');
     const ans = await confirmLine('确认注销？[y/N] ', input, output, 'invalid_input: 注销需交互二次确认，请在终端（TTY）运行 node dist/cli.js delete-account');
@@ -428,9 +440,11 @@ export async function runProjectName(argv, env = process.env, io) {
     const normalized = name.trim().toLowerCase();
     output.write(`已写入项目名 "${normalized}"（${projectRoot(ws)}/project-name.txt）；之后本项目的工具调用无需再传 project。\n`);
 }
-/** CLI 入口（可测试 import）：`login` / `register` / `delete-account` / `logout` / `statusline-install` / `statusline-display` / `project-name`。 */
+/** CLI 入口（可测试 import）：`check` / `login` / `register` / `delete-account` / `logout` / `statusline-install` / `statusline-display` / `project-name`。 */
 export async function main(argv = process.argv.slice(2), env = process.env, io) {
     const cmd = argv[0];
+    if (cmd === 'check')
+        return runCheck(argv.slice(1), env, io);
     if (cmd === 'login')
         return runLogin(argv.slice(1), env, io);
     if (cmd === 'register')

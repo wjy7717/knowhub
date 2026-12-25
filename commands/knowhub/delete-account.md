@@ -14,7 +14,7 @@ disable-model-invocation: true
 3. **提示用户在终端运行**（只给命令，由用户在终端完成 TTY 二次确认与隐藏口令输入）：
    `node dist/cli.js delete-account`（或 `node dist/cli.js delete-account --uid <uid>`）。
    CLI 会展示账号摘要与不可逆警告、要求输入 `[y/N]` 确认、再隐藏输入口令重验；非 TTY 会直接拒绝。
-4. 成功后终端输出 `已注销账号：<账号名> -> <uid>`；如需重新使用，可 `/knowhub:register` 或用终端 `node dist/cli.js login`。
+4. 成功后终端输出 `已注销账号：<账号名> -> <uid>`；如需重新使用，可 `/knowhub:login` 或用终端 `node dist/cli.js login`。
 
 ## 错误处理
 

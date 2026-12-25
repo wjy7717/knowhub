@@ -120,7 +120,7 @@ function basicLogin(opts: {
   });
 }
 
-/** 认证成功后落盘：凭据文件（0600，不存明文口令）+ accounts 行（host_uri 绑定）。 */
+/** 认证成功后落盘：凭据文件（0600，含 serverUrl + token，不存明文口令）+ accounts 行。 */
 function persistAccount(
   userRoot: string,
   wsUrl: string,
@@ -128,11 +128,15 @@ function persistAccount(
   r: { uid: string; token: string; expires?: string },
 ): void {
   const paths = userPaths(userRoot);
-  saveCredentials(paths.credentials, r.uid, { login: loginName, token: r.token, expires: r.expires });
+  saveCredentials(
+    paths.credentials,
+    r.uid,
+    { login: loginName, token: r.token, expires: r.expires },
+    wsUrl,
+  );
   const reg = new Registry(paths.db);
   try {
-    reg.addOrActivateAccount(r.uid, wsUrl);
-    reg.setAccountHost(r.uid, wsUrl);
+    reg.addOrActivateAccount(r.uid);
   } finally {
     reg.close();
   }

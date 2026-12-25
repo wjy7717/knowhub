@@ -7,7 +7,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { Registry, loadCredentials, saveCredentials, userPaths } from '../dist/im/index.js';
+import {
+  Registry,
+  loadCredentials,
+  loadServerUrl,
+  saveCredentials,
+  saveServerUrl,
+  userPaths,
+} from '../dist/im/index.js';
 import { askLine, confirmLine, main, readHiddenPassword } from '../dist/cli.js';
 import { knowhubHome, loadApiKey, projectRoot, saveApiKey } from '../dist/paths.js';
 import { projectKey } from '../dist/state.js';
@@ -58,8 +65,8 @@ const nonTTY = () => new FakeInput(false);
 const tmp = mkdtempSync(join(tmpdir(), 'knowhub-cli-'));
 const ORIGINAL_HOME = process.env.HOME;
 
-/** 播种用户级库：按给定顺序调用 addOrActivateAccount，最后一个为 active。 */
-const seedHome = (homeName, accounts) => {
+/** 播种用户级库：按给定顺序调用 addOrActivateAccount，最后一个为 active；服务器地址按需写入 im.credentials.json。 */
+const seedHome = (homeName, accounts, serverUrl) => {
   process.env.HOME = join(tmp, homeName);
   const root = knowhubHome();
   mkdirSync(root, { recursive: true });
@@ -67,12 +74,14 @@ const seedHome = (homeName, accounts) => {
   const reg = new Registry(paths.db);
   try {
     for (const a of accounts) {
-      reg.addOrActivateAccount(a.uid, a.host_uri);
+      reg.addOrActivateAccount(a.uid);
       if (a.creds !== undefined) saveCredentials(paths.credentials, a.uid, a.creds);
     }
   } finally {
     reg.close();
   }
+  const url = serverUrl ?? accounts.find((a) => a.host_uri)?.host_uri;
+  if (url) saveServerUrl(root, url);
   return { root, paths };
 };
 
@@ -180,10 +189,14 @@ try {
 
   // ================= logout 流程 =================
   {
-    const h = seedHome('homeLogout', [
-      { uid: 'usrB', host_uri: 'ws://b:6060/v0/channels', creds: { login: 'bob', token: 'tokB' } },
-      { uid: 'usrA', host_uri: 'ws://a:6060/v0/channels', creds: { login: 'alice', token: 'tokA', expires: '2030-01-01' } },
-    ]);
+    const h = seedHome(
+      'homeLogout',
+      [
+        { uid: 'usrB', creds: { login: 'bob', token: 'tokB' } },
+        { uid: 'usrA', creds: { login: 'alice', token: 'tokA', expires: '2030-01-01' } },
+      ],
+      'ws://a:6060/v0/channels',
+    );
     const activeNow = () => {
       const r = new Registry(h.paths.db);
       try {
@@ -207,10 +220,10 @@ try {
       /invalid_input/,
     );
     assert.equal(loadCredentials(h.paths.credentials, 'usrA')?.token, 'tokA');
-    assert.equal(getAccount('usrA')?.host_uri, 'ws://a:6060/v0/channels');
+    assert.equal(loadServerUrl(h.root), 'ws://a:6060/v0/channels');
     assert.equal(activeNow()?.uid, 'usrA');
 
-    await ok('logout：摘要展示 login/uid/host_uri，答 n 取消且不做任何改动', async () => {
+    await ok('logout：摘要展示 login/uid/服务器地址，答 n 取消且不做任何改动', async () => {
       const input = new FakeInput();
       const output = new FakeOutput();
       const p = main(['logout'], {}, { input, output });
@@ -224,7 +237,7 @@ try {
       assert.equal(loadCredentials(h.paths.credentials, 'usrA')?.login, 'alice');
       assert.equal(loadCredentials(h.paths.credentials, 'usrA')?.token, 'tokA');
       assert.equal(loadCredentials(h.paths.credentials, 'usrB')?.login, 'bob');
-      assert.equal(getAccount('usrA')?.host_uri, 'ws://a:6060/v0/channels');
+      assert.equal(loadServerUrl(h.root), 'ws://a:6060/v0/channels');
       assert.equal(getAccount('usrB')?.uid, 'usrB');
       assert.equal(activeNow()?.uid, 'usrA');
     });
@@ -246,10 +259,14 @@ try {
   }
 
   {
-    const h2 = seedHome('homeUid', [
-      { uid: 'usrA', host_uri: 'ws://a:6060/v0/channels', creds: { login: 'alice', token: 'tokA' } },
-      { uid: 'usrB', host_uri: 'ws://b:6060/v0/channels', creds: { login: 'bob', token: 'tokB' } },
-    ]);
+    const h2 = seedHome(
+      'homeUid',
+      [
+        { uid: 'usrA', creds: { login: 'alice', token: 'tokA' } },
+        { uid: 'usrB', creds: { login: 'bob', token: 'tokB' } },
+      ],
+      'ws://a:6060/v0/channels',
+    );
     const reg = () => new Registry(h2.paths.db);
 
     await ok('logout --uid：按 uid 定位非 active 账号，答 yes 生效且 active 不受影响', async () => {
@@ -293,7 +310,7 @@ try {
   }
 
   {
-    const h3 = seedHome('homeAnon', [{ uid: 'usrZ', host_uri: 'ws://z:6060/v0/channels' }]);
+    const h3 = seedHome('homeAnon', [{ uid: 'usrZ' }]);
     await ok('logout：凭据缺失时摘要显示 (未知)，空回车视为取消', async () => {
       const input = new FakeInput();
       const output = new FakeOutput();

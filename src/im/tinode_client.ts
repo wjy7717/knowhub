@@ -72,7 +72,7 @@ interface SubWaiter {
 }
 
 export interface TinodeOptions {
-  /** 账号绑定的服务器地址（accounts.host_uri），形如 ws://host:port/v0/channels。 */
+  /** 用户级服务器地址（im.credentials.json 的 serverUrl），形如 ws://host:port/v0/channels。 */
   wsUrl: string;
   /** 宿主注入的部署级 API key。 */
   apiKey: string;
@@ -119,6 +119,12 @@ export function parseWsUrl(wsUrl: string): { host: string; secure: boolean } {
     u = new URL(wsUrl);
   } catch {
     throw new Error(`invalid_params: wsUrl 非法（${wsUrl}）`);
+  }
+  if (u.protocol !== 'ws:' && u.protocol !== 'wss:') {
+    throw new Error(`invalid_params: wsUrl 协议须为 ws:// 或 wss://（${wsUrl}）`);
+  }
+  if (!u.host) {
+    throw new Error(`invalid_params: wsUrl 缺少主机（${wsUrl}）`);
   }
   return { host: u.host, secure: u.protocol === 'wss:' };
 }

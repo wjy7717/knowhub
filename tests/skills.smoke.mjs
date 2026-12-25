@@ -6,7 +6,7 @@
 // - commands/knowhub/ 16 个命令（相对路径 knowhub/<名>.md → 注册名 /knowhub:<name>，避免与内置 /delete 等裸命令冲突）：
 //   全部 disable-model-invocation:true（模型不可调用）+ frontmatter description + 正文；引用正确工具名与 ask_user_question；
 //   登录引导 node dist/cli.js login；关键流程关键字（预览一次/二次确认/分页 ≤4/二级菜单/不可逆/逻辑删物理删等）。
-//   register / delete-account 是 onboarding 例外：不引用 memory_* 工具，改为引导终端运行对应 CLI。
+//   login / delete-account 是 onboarding 例外：不引用 memory_* 工具，改为引导配置自检、终端登录/配置服务器或注销 CLI。
 // 运行：node tests/skills.smoke.mjs
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -293,10 +293,18 @@ const COMMANDS = {
     tools: ['memory_libs', 'memory_import'],
     must: [/topic/, /bind/, /绑定/, /owner/],
   },
-  register: {
+  login: {
     onboarding: true,
     tools: [],
-    must: [/node dist\/cli\.js register/, /不要.*对话框|绝不.*对话框/, /终端/, /\/knowhub:create/],
+    must: [
+      /node dist\/cli\.js check/,
+      /im\.credentials\.json/,
+      /serverUrl/,
+      /node dist\/cli\.js login/,
+      /不要.*对话框|绝不.*对话框/,
+      /终端/,
+      /\/knowhub:create/,
+    ],
   },
   'delete-account': {
     onboarding: true,
@@ -307,7 +315,7 @@ const COMMANDS = {
 
 const EXPECTED_COMMANDS = Object.keys(COMMANDS);
 const COMMANDS_DIR = 'commands/knowhub';
-ok('commands/knowhub/ 恰好包含 16 个命令文件（create,libs,discover,push,browse,read,update,delete,access,dissolve,kick,ban,share,import,register,delete-account）；commands/ 根下无散落文件', () => {
+ok('commands/knowhub/ 恰好包含 16 个命令文件（create,libs,discover,push,browse,read,update,delete,access,dissolve,kick,ban,share,import,login,delete-account）；commands/ 根下无散落文件', () => {
   assert.equal(EXPECTED_COMMANDS.length, 16);
   const top = readdirSync(join(root, 'commands'), { withFileTypes: true });
   assert.deepEqual(
