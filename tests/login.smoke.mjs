@@ -96,6 +96,8 @@ try {
       await p;
 
       assert.match(output.text, /服务器端口 \[6060\]: /, '默认端口提示 6060');
+      assert.match(output.text, /Ctrl\+F/, '提示 Ctrl+F 切换焦点');
+      assert.match(output.text, /node dist\/login\.js/, '提示独立运行方式');
       assert.match(output.text, /登录成功：alice -> usrMock01/);
       assert.ok(!output.text.includes('pw-secret'), '不打印密码');
       assert.ok(!output.text.includes('k-login'), '不打印 api_key');
@@ -226,7 +228,7 @@ try {
     }
   });
 
-  await ok('登录 401 询问注册答 n：保留登录错误、不注册不落盘', async () => {
+  await ok('登录 401 询问注册默认不注册（回车）：重新输入用户名/密码，用户名直接回车结束并保留登录错误', async () => {
     const mock = await startMockTinodeWs({
       onLogin: () => ({ code: 401, text: 'authentication failed' }),
     });
@@ -241,10 +243,15 @@ try {
       await answerPrompt(input, output, /用户名: /, 'nobody\r');
       await answerPrompt(input, output, /密码: /, 'pw-secret\r');
       await waitFor(() => /是否注册该账号/.test(output.text), '注册确认提示');
+      assert.match(output.text, /默认不注册/);
+      const mark = output.text.length;
+      input.emit('data', Buffer.from('\r'));
+      await waitFor(() => /用户名: /.test(output.text.slice(mark)), '重新询问用户名');
       input.emit('data', Buffer.from('\r'));
       await assert.rejects(p, /login 失败: 401 authentication failed/);
 
       assert.equal(mock.accRequests().length, 0);
+      assert.ok(!/服务器 IP: /.test(output.text.slice(mark)), '重试不重新询问服务器配置');
       assert.equal(existsSync(userPaths(home).credentials), false);
       assert.equal(existsSync(userPaths(home).db), false);
       assert.equal(loadApiKey(home), null);
@@ -253,7 +260,49 @@ try {
     }
   });
 
-  await ok('登录 401 询问注册答 y 但账号已存在（409）：提示账号已存在且不落盘', async () => {
+  await ok('登录 401 不注册后重新输入正确用户名/密码：登录成功且不重复询问服务器配置', async () => {
+    const goodSecret = Buffer.from('alice:good-pw').toString('base64');
+    const mock = await startMockTinodeWs({
+      onLogin: (l) =>
+        l.secret === goodSecret
+          ? {
+              code: 200,
+              text: 'ok',
+              params: { user: 'usrMock01', token: 'tok-mock-01', expires: '2030-01-01' },
+            }
+          : { code: 401, text: 'authentication failed' },
+    });
+    try {
+      process.env.HOME = join(tmp, 'login-retry');
+      const home = knowhubHome();
+      const input = new FakeInput(true);
+      const output = new FakeOutput();
+      const p = runLogin([], { KNOWHUB_API_KEY: 'k-retry' }, { input, output });
+      await answerPrompt(input, output, /服务器 IP: /, '127.0.0.1\r');
+      await answerPrompt(input, output, /服务器端口 \[6060\]: /, `${mock.port}\r`);
+      await answerPrompt(input, output, /用户名: /, 'alice\r');
+      await answerPrompt(input, output, /密码: /, 'wrong-pw\r');
+      await waitFor(() => /是否注册该账号/.test(output.text), '注册确认提示');
+      const mark = output.text.length;
+      input.emit('data', Buffer.from('\r'));
+      await waitFor(() => /用户名: /.test(output.text.slice(mark)), '重新询问用户名');
+      input.emit('data', Buffer.from('alice\r'));
+      await waitFor(() => /密码: /.test(output.text.slice(mark)), '重新询问密码');
+      input.emit('data', Buffer.from('good-pw\r'));
+      await p;
+
+      assert.match(output.text.slice(mark), /登录成功：alice -> usrMock01/);
+      assert.ok(!/服务器 IP: /.test(output.text.slice(mark)), '不重新询问服务器配置');
+      assert.equal(mock.requests.filter((r) => r.login).length, 2, '共两次登录尝试');
+      assert.equal(loadServerUrl(home), mock.url);
+      assert.equal(loadCredentials(userPaths(home).credentials, 'usrMock01')?.token, 'tok-mock-01');
+      assert.equal(loadApiKey(home), 'k-retry');
+    } finally {
+      await mock.close();
+    }
+  });
+
+  await ok('登录 401 询问注册答 y 但账号已存在（409）：提示账号已存在并回到重新输入，不落盘', async () => {
     const mock = await startMockTinodeWs({
       onLogin: () => ({ code: 401, text: 'authentication failed' }),
       onAcc: () => ({ code: 409, text: 'duplicate credential' }),
@@ -269,10 +318,15 @@ try {
       await answerPrompt(input, output, /用户名: /, 'exists\r');
       await answerPrompt(input, output, /密码: /, 'wrong-pw\r');
       await waitFor(() => /是否注册该账号/.test(output.text), '注册确认提示');
+      const mark = output.text.length;
       input.emit('data', Buffer.from('y\r'));
-      await assert.rejects(p, /账号已存在，注册未完成/);
+      await waitFor(() => /账号已存在，注册未完成/.test(output.text.slice(mark)), '409 提示');
+      await waitFor(() => /用户名: /.test(output.text.slice(mark)), '重新询问用户名');
+      input.emit('data', Buffer.from('\r'));
+      await assert.rejects(p, /login 失败: 401 authentication failed/);
 
       assert.equal(mock.accRequests().length, 1);
+      assert.ok(!/服务器 IP: /.test(output.text.slice(mark)), '不重新询问服务器配置');
       assert.equal(existsSync(userPaths(home).credentials), false);
       assert.equal(existsSync(userPaths(home).db), false);
       assert.equal(loadApiKey(home), null);

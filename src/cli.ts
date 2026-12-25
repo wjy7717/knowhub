@@ -3,7 +3,8 @@
  *
  * - 登录：`node dist/login.js [--ws-url U] [--login L] [--api-key K]`，也可经 `node dist/cli.js login`。
  *   交互导引依次询问服务器 IP、服务器端口默认 6060（拼成 ws://host:port/v0/channels）、
- *   用户名与密码；登录 401 时询问是否注册该账号。api_key 属部署配置，按 --api-key /
+ *   用户名与密码；交互启动时提示 Ctrl+F 切焦点与独立终端运行方式；登录 401 时询问是否注册
+ *   该账号（默认不注册），拒绝后重新输入用户名/密码而不回到服务器配置。api_key 属部署配置，按 --api-key /
  *   KNOWHUB_API_KEY / 已存 config.json / 编译时内置 key 读取，不向用户询问。
  *   密码隐藏输入（TTY raw 无回显；非 TTY 可回落 TINODE_PASSWORD），调内置 IM 层 `login()`，
  *   只存 token（凭据不落明文口令）、不打印 password/token/api_key。
@@ -26,7 +27,7 @@
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   Registry,
@@ -346,7 +347,16 @@ function persistApiKeyAfterSuccess(home: string, apiKey: string, storedApiKey: s
   saveApiKey(home, apiKey);
 }
 
-/** 登录导引：服务器 IP/端口（默认 6060）→ 用户名 → 密码；登录 401 时询问是否注册。 */
+/** 交互终端提示：告诉用户 Ctrl+F 切焦点到当前 shell，以及如何独立运行登录程序。 */
+function writeLoginInteractiveHint(output: HiddenOutput): void {
+  const knowhubDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  output.write(
+    '提示：若键盘输入未进入本程序，请按 Ctrl+F 把输入焦点切到当前 shell；' +
+      `也可在独立终端运行：cd ${knowhubDir} && node dist/login.js\n`,
+  );
+}
+
+/** 登录导引：服务器 IP/端口（默认 6060）→ 用户名 → 密码；登录 401 时询问是否注册（默认否），拒绝后重新输入用户名/密码。 */
 export async function runLogin(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -359,49 +369,68 @@ export async function runLogin(
   const storedApiKey = loadApiKey(home);
   const apiKey = deploymentApiKey(argv, env, home);
 
+  if (input.isTTY) writeLoginInteractiveHint(output);
+
   const wsUrl = await resolveAuthServerUrl(argv, env, home, input, output);
 
   let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
-  if (!loginName) loginName = (await askLine('用户名: ', { input, output })).trim();
-  if (!loginName) throw new Error('invalid_params: 用户名不能为空');
-
   const envPassword = nonEmpty(env.TINODE_PASSWORD);
-  const password = await readHiddenPassword('密码: ', {
-    input,
-    output,
-    fallback: envPassword !== undefined ? async () => envPassword : undefined,
-  });
-  if (!password) throw new Error('invalid_params: 密码不能为空');
+  let lastAuthError: Error | null = null;
 
-  let result: { uid: string; token: string; expires?: string };
-  try {
-    result = await login({ userRoot: home, wsUrl, apiKey, login: loginName, password });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    // Tinode basic 登录对「账号不存在」与「密码错误」返回同一个 401；交互时询问是否注册，交由 409 区分已存在。
-    if (!input.isTTY || !isAuthFailure(message)) throw e;
-    const ans = await confirmLine(
-      '登录失败：账号不存在或密码错误。是否注册该账号？[y/N] ',
+  for (;;) {
+    if (!loginName) {
+      const entered = (await askLine('用户名: ', { input, output })).trim();
+      if (!entered) {
+        if (lastAuthError) throw lastAuthError;
+        throw new Error('invalid_params: 用户名不能为空');
+      }
+      loginName = entered;
+    }
+
+    const password = await readHiddenPassword('密码: ', {
       input,
       output,
-    );
-    if (!/^y(es)?$/i.test(ans)) throw e;
-    try {
-      const reg = await register({ userRoot: home, wsUrl, apiKey, login: loginName, password });
-      persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
-      output.write(`注册成功：${loginName} -> ${reg.uid}\n`);
-      return;
-    } catch (re) {
-      const regMsg = re instanceof Error ? re.message : String(re);
-      if (/^acc 失败: 409\b/.test(regMsg)) {
-        throw new Error(`账号已存在，注册未完成：${regMsg}；请核对密码后重新登录`);
-      }
-      throw re;
+      fallback: envPassword !== undefined ? async () => envPassword : undefined,
+    });
+    if (!password) {
+      if (lastAuthError) throw lastAuthError;
+      throw new Error('invalid_params: 密码不能为空');
     }
+
+    let result: { uid: string; token: string; expires?: string };
+    try {
+      result = await login({ userRoot: home, wsUrl, apiKey, login: loginName, password });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      // Tinode basic 登录对「账号不存在」与「密码错误」返回同一个 401；交互时询问是否注册（默认否），交由 409 区分已存在。
+      if (!input.isTTY || !isAuthFailure(message)) throw e;
+      lastAuthError = e instanceof Error ? e : new Error(message);
+      const ans = await confirmLine(
+        '登录失败：账号不存在或密码错误。是否注册该账号？[y/N]（默认不注册） ',
+        input,
+        output,
+      );
+      if (/^y(es)?$/i.test(ans)) {
+        try {
+          const reg = await register({ userRoot: home, wsUrl, apiKey, login: loginName, password });
+          persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
+          output.write(`注册成功：${loginName} -> ${reg.uid}\n`);
+          return;
+        } catch (re) {
+          const regMsg = re instanceof Error ? re.message : String(re);
+          if (!/^acc 失败: 409\b/.test(regMsg)) throw re;
+          output.write(`账号已存在，注册未完成：${regMsg}；请核对密码后重新登录。\n`);
+        }
+      }
+      output.write('请重新输入用户名和密码（用户名直接回车结束）。\n');
+      loginName = '';
+      continue;
+    }
+    // 只在登录成功后落盘 api_key：中止/失败的登录不覆盖已存 config.json
+    persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
+    output.write(`登录成功：${loginName} -> ${result.uid}\n`);
+    return;
   }
-  // 只在登录成功后落盘 api_key：中止/失败的登录不覆盖已存 config.json
-  persistApiKeyAfterSuccess(home, apiKey, storedApiKey);
-  output.write(`登录成功：${loginName} -> ${result.uid}\n`);
 }
 
 /** 注册导引：服务器 IP/端口（默认 6060）→ 用户名 → 密码（可选 --tag）→ 调内置 IM 层 `register()`。 */

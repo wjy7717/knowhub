@@ -1,7 +1,8 @@
 /**
  * knowhub 登录导引程序（纯 TS，编译为 dist/login.js）。
  *
- * 交互填写服务器 IP、服务器端口默认 6060、用户名、密码；登录 401 时询问是否注册。
+ * 交互填写服务器 IP、服务器端口默认 6060、用户名、密码；启动时提示 Ctrl+F 切焦点与独立终端运行方式；
+ * 登录 401 时询问是否注册（默认不注册），拒绝后重新输入用户名/密码。
  * 等价于 `node dist/cli.js login`，也可传 `--ws-url`/`--login`/`--api-key` 非交互运行。
  */
 import { resolve } from 'node:path';
