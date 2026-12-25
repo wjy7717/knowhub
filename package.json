@@ -4,6 +4,7 @@
   "description": "knowhub：群即知识库 Qwen Code 扩展（内置精简 IM 层直连官方 tinode-sdk，14 个 memory_* MCP 工具）",
   "type": "module",
   "main": "dist/server.js",
+  "license": "AGPL-3.0-only OR LicenseRef-Commercial",
   "engines": {
     "node": ">=23.4"
   },
@@ -21,7 +22,9 @@
     "commands",
     "agents",
     "qwen-extension.json",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "LICENSE-COMMERCIAL.md"
   ],
   "repository": {
     "type": "git",

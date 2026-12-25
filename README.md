@@ -87,6 +87,13 @@ node tests/delete-account.e2e.mjs     # 真机注销用例（或 npm run test:e2
 - `tests/e2e.mjs` 需要可达的 Tinode 服务端（Spec §10 验收 1–10）；凭据只走 env（`TINODE_PASSWORD*` / `TINODE_TOKEN*`+`TINODE_UID*` / `TINODE_API_KEY_SALT` / `KNOWHUB_API_KEY` / `TINODE_WS_URL`）或只读复用本机既有凭据文件播种到隔离临时 HOME，不打印密钥、不碰真实 home/项目目录。**首跑已过（2026-12-24）：`node tests/e2e.mjs` 14/14 PASS**；服务端不可达时脚本打印 BLOCKED 并以非零码退出。
 - 用例索引与逐项「结论 → 对应模块」见 `tests/README.md`。
 
+## 许可证
+
+knowhub 采用双许可证（AGPL-3.0 + Commercial License），可任选其一：
+
+- **AGPL-3.0**：按 GNU Affero General Public License v3.0 使用、修改与分发；完整条款见 [`LICENSE`](LICENSE)。
+- **商业许可证**：如需闭源分发、托管服务免 AGPL-3.0 开源义务或其他商业条款，联系 <wjy7717@126.com> 获取商业授权，详见 [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md)。
+
 ## 目录结构
 
 ```
