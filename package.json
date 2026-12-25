@@ -1,0 +1,39 @@
+{
+  "name": "knowhub",
+  "version": "0.1.0",
+  "description": "knowhub：群即知识库 Qwen Code 扩展（内置精简 IM 层直连官方 tinode-sdk，14 个 memory_* MCP 工具）",
+  "type": "module",
+  "main": "dist/server.js",
+  "engines": {
+    "node": ">=23.4"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test:smoke": "node tests/engine.smoke.mjs && node tests/state.smoke.mjs && node tests/codec.smoke.mjs && node tests/cli.smoke.mjs && node tests/register.smoke.mjs && node tests/delete-account.smoke.mjs && node tests/statusline.smoke.mjs && node tests/tools.smoke.mjs && node tests/skills.smoke.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:e2e:register": "node tests/register.e2e.mjs",
+    "test:e2e:delete-account": "node tests/delete-account.e2e.mjs",
+    "prepublishOnly": "npm run build && npm run test:smoke"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "commands",
+    "agents",
+    "qwen-extension.json",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wjy7717/knowhub.git"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.22.4",
+    "tinode-sdk": ">=0.25.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.4.5",
+    "@types/node": "^22"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "knowhub",
+  "displayName": {
+    "en": "knowhub",
+    "zh": "knowhub 知识库"
+  },
+  "description": {
+    "en": "Group-as-knowledge-base plugin for Qwen Code (14 memory_* MCP tools)",
+    "zh": "群即知识库（14 个 memory_* MCP 工具）"
+  },
+  "version": "0.1.0",
+  "mcpServers": {
+    "knowhub": {
+      "command": "node",
+      "args": ["${extensionPath}${/}dist${/}server.js"],
+      "cwd": "${extensionPath}",
+      "env": {
+        "KNOWHUB_WORKSPACE": "${workspacePath}"
+      }
+    }
+  }
+}

@@ -1,0 +1,466 @@
+/**
+ * knowhub 登录/登出 CLI（编译为 dist/cli.js，用 `node dist/cli.js login|logout ...` 运行）。
+ *
+ * - 登录：`node dist/cli.js login [--ws-url U] [--login L] [--api-key K]`
+ *   api_key 缺失时可由 env（KNOWHUB_API_KEY）或交互输入提供，存 ~/.qwen/knowhub/config.json；
+ *   口令隐藏输入（TTY raw 无回显；非 TTY 可回落 TINODE_PASSWORD），调内置 IM 层 `login()`，
+ *   只存 token（凭据不落明文口令）、不打印 password/token/api_key。
+ * - 注册：`node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]...`
+ *   参数解析/隐藏口令/api_key 落盘规则同 login；调内置 IM 层 `register()`（{acc} 建号 + 立即登录），
+ *   成功后新账号置为当前 active 账号；服务端错误（409 重名/300 要求验证等）原样透传。
+ * - 登出：`node dist/cli.js logout [--uid U]`（缺省 active），用户级操作，
+ *   必须 TTY 交互二次确认（非 TTY 拒绝、无绕过），取消不做任何改动。
+ * - 注销账号：`node dist/cli.js delete-account [--uid U] [--ws-url U] [--api-key K]`
+ *   （缺省 active）——展示摘要与不可逆警告 → TTY 二次确认 → 隐藏输入口令重验 →
+ *   调内置 IM 层 `deleteAccount()`（`{del what:"user" hard:true}` 自删服务端账号），
+ *   成功后一并清理本地凭据与账号记录。
+ * - `main(argv, env)` 可被测试 import 调用（isMain 守卫避免副作用）。
+ * - statusLine：`node dist/cli.js statusline-install`（原子写宿主 settings.json 的 ui.statusLine
+ *   指向本插件 dist/statusline.js 绝对路径，提示重启）；`node dist/cli.js statusline-display <on|off>`
+ *   （写项目 status.json 的 display 标志；workspace = KNOWHUB_WORKSPACE 否则 cwd）。
+ * - 项目名：`node dist/cli.js project-name <name> [--workspace W]`（无 git origin 时落
+ *   `<workspace>/.qwen/knowhub/project-name.txt`；workspace = --workspace > KNOWHUB_WORKSPACE > cwd）。
+ */
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Registry, loadCredentials, login, logout, register, deleteAccount, userPaths, } from './im/index.js';
+import { atomicWriteFile, knowhubHome, loadApiKey, projectRoot, saveApiKey } from './paths.js';
+import { setProjectName } from './state.js';
+import { setDisplay } from './status.js';
+const USAGE = '用法：node dist/cli.js login [--ws-url U] [--login L] [--api-key K] | ' +
+    'node dist/cli.js register [--ws-url U] [--login L] [--api-key K] [--tag T]... | ' +
+    'node dist/cli.js delete-account [--uid U] [--ws-url U] [--api-key K] | ' +
+    'node dist/cli.js logout [--uid U] | ' +
+    'node dist/cli.js statusline-install | node dist/cli.js statusline-display <on|off> | ' +
+    'node dist/cli.js project-name <name> [--workspace W]';
+function defaultInput() {
+    return process.stdin;
+}
+function defaultOutput() {
+    return process.stdout;
+}
+/**
+ * 逐字符读一行的公共实现：输出提示符、`\r`/`\n` 结束、退格删除、Ctrl+C 清理后以 130 退出。
+ * raw mode 下 Enter 不会由终端回显换行，这里补写 `\n`，避免后续输出接到提示行尾。
+ */
+function readLine(prompt, { input, output, raw, echo, trim }) {
+    output.write(prompt);
+    return new Promise((resolve) => {
+        let buf = '';
+        const prev = input.isRaw;
+        if (raw)
+            input.setRawMode?.(true);
+        input.resume?.();
+        const cleanup = () => {
+            input.removeListener?.('data', handler);
+            if (raw)
+                input.setRawMode?.(prev ?? false);
+            input.pause?.();
+        };
+        function handler(chunk) {
+            const s = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+            let done = false;
+            for (const ch of s) {
+                if (ch === '\r' || ch === '\n') {
+                    done = true;
+                    break;
+                }
+                if (ch === '\x7f' || ch === '\b') {
+                    if (echo && buf.length > 0)
+                        output.write('\b \b');
+                    buf = buf.slice(0, -1);
+                    continue;
+                }
+                if (ch === '\x03') {
+                    cleanup();
+                    process.exit(130);
+                }
+                if (echo)
+                    output.write(ch);
+                buf += ch;
+            }
+            if (done) {
+                if (raw)
+                    output.write('\n');
+                cleanup();
+                resolve(trim ? buf.trim() : buf);
+            }
+        }
+        input.on?.('data', handler);
+    });
+}
+/**
+ * 隐藏输入：TTY raw mode 读字符、不回显；退格删除、回车结束（补写换行）；
+ * Ctrl+C 恢复终端后以 130 退出。非 TTY 走 fallback（无 fallback 报错，不挂起）。
+ */
+export function readHiddenPassword(prompt, opts) {
+    const input = opts?.input ?? defaultInput();
+    const output = opts?.output ?? defaultOutput();
+    if (!input.isTTY) {
+        if (!opts?.fallback)
+            return Promise.reject(new Error('invalid_input: 非 TTY 无法隐藏输入'));
+        return opts.fallback();
+    }
+    return readLine(prompt, { input, output, raw: true, echo: false, trim: false });
+}
+/** 交互确认读一行（正常回显，非敏感输入）；非 TTY 拒绝——登出/注销必须交互二次确认，无绕过。 */
+export function confirmLine(prompt, input, output, nonTTYError = 'invalid_input: 登出需交互二次确认，请在终端（TTY）运行 node dist/cli.js logout') {
+    if (!input.isTTY) {
+        return Promise.reject(new Error(nonTTYError));
+    }
+    return readLine(prompt, { input, output, raw: false, echo: false, trim: true });
+}
+/** 可见输入一行（api_key / 服务器地址 / 账号）；非 TTY 拒绝（要求用参数或 env 提供）。 */
+export function askLine(prompt, opts) {
+    const input = opts?.input ?? defaultInput();
+    const output = opts?.output ?? defaultOutput();
+    if (!input.isTTY) {
+        return Promise.reject(new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--ws-url/--login/--api-key）'));
+    }
+    return readLine(prompt, { input, output, raw: false, echo: false, trim: true });
+}
+/** 取 `--name value` 参数值；缺值（或后续又是 `--flag`）视为参数错误。 */
+function flagValue(argv, name) {
+    const i = argv.indexOf(name);
+    if (i < 0)
+        return undefined;
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith('--')) {
+        throw new Error(`invalid_params: ${name} 缺少值`);
+    }
+    return v;
+}
+function nonEmpty(v) {
+    if (v === undefined)
+        return undefined;
+    const t = v.trim();
+    return t !== '' ? t : undefined;
+}
+/** 取可重复 `--name value` 的全部值（每次缺值/后跟 `--flag` 视为参数错误）。 */
+function flagValues(argv, name) {
+    const out = [];
+    for (let i = 0; i < argv.length; i++) {
+        if (argv[i] !== name)
+            continue;
+        const v = argv[i + 1];
+        if (v === undefined || v.startsWith('--')) {
+            throw new Error(`invalid_params: ${name} 缺少值`);
+        }
+        out.push(v);
+    }
+    return out;
+}
+/** 登录流程：解析 api_key/wsUrl/login/口令 → 调内置 IM 层 `login()` → 打印成功（绝不打印敏感值）。 */
+export async function runLogin(argv, env = process.env, io) {
+    const input = io?.input ?? defaultInput();
+    const output = io?.output ?? defaultOutput();
+    const home = knowhubHome();
+    // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互输入；拿到后存 config.json（均先 trim）
+    const storedApiKey = loadApiKey(home);
+    let apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
+        nonEmpty(env.KNOWHUB_API_KEY) ??
+        nonEmpty(storedApiKey ?? undefined) ??
+        '';
+    if (!apiKey) {
+        if (!input.isTTY) {
+            throw new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--ws-url/--login/--api-key）');
+        }
+        // api_key 是密钥：隐藏输入（不回显），不像服务器地址/账号那样可见
+        apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
+    }
+    if (!apiKey)
+        throw new Error('invalid_params: api_key 不能为空');
+    let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+    if (!wsUrl)
+        wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
+    if (!wsUrl)
+        throw new Error('invalid_params: 服务器地址不能为空');
+    let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
+    if (!loginName)
+        loginName = (await askLine('账号: ', { input, output })).trim();
+    if (!loginName)
+        throw new Error('invalid_params: 账号不能为空');
+    const envPassword = nonEmpty(env.TINODE_PASSWORD);
+    const password = await readHiddenPassword('口令: ', {
+        input,
+        output,
+        fallback: envPassword !== undefined ? async () => envPassword : undefined,
+    });
+    if (!password)
+        throw new Error('invalid_params: 口令不能为空');
+    const result = await login({ userRoot: home, wsUrl, apiKey, login: loginName, password });
+    // 只在登录成功后落盘 api_key：中止/失败的登录不覆盖已存 config.json
+    if (apiKey !== storedApiKey)
+        saveApiKey(home, apiKey);
+    output.write(`登录成功：${loginName} -> ${result.uid}\n`);
+}
+/** 注册流程：解析 api_key/wsUrl/login/口令（可选 --tag）→ 调内置 IM 层 `register()` → 打印成功（绝不打印敏感值）。 */
+export async function runRegister(argv, env = process.env, io) {
+    const input = io?.input ?? defaultInput();
+    const output = io?.output ?? defaultOutput();
+    const home = knowhubHome();
+    // api_key：--api-key > env KNOWHUB_API_KEY > config.json > 交互输入（与 login 一致）
+    const storedApiKey = loadApiKey(home);
+    let apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
+        nonEmpty(env.KNOWHUB_API_KEY) ??
+        nonEmpty(storedApiKey ?? undefined) ??
+        '';
+    if (!apiKey) {
+        if (!input.isTTY) {
+            throw new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--ws-url/--login/--api-key）');
+        }
+        apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
+    }
+    if (!apiKey)
+        throw new Error('invalid_params: api_key 不能为空');
+    let wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL);
+    if (!wsUrl)
+        wsUrl = (await askLine('服务器地址 (ws://host:port/v0/channels): ', { input, output })).trim();
+    if (!wsUrl)
+        throw new Error('invalid_params: 服务器地址不能为空');
+    let loginName = nonEmpty(flagValue(argv, '--login')) ?? nonEmpty(env.TINODE_LOGIN);
+    if (!loginName)
+        loginName = (await askLine('账号: ', { input, output })).trim();
+    if (!loginName)
+        throw new Error('invalid_params: 账号不能为空');
+    const tagList = flagValues(argv, '--tag').map((t) => t.trim());
+    if (tagList.some((t) => t === ''))
+        throw new Error('invalid_params: --tag 不能为空');
+    const envPassword = nonEmpty(env.TINODE_PASSWORD);
+    const password = await readHiddenPassword('口令: ', {
+        input,
+        output,
+        fallback: envPassword !== undefined ? async () => envPassword : undefined,
+    });
+    if (!password)
+        throw new Error('invalid_params: 口令不能为空');
+    const result = await register({
+        userRoot: home,
+        wsUrl,
+        apiKey,
+        login: loginName,
+        password,
+        ...(tagList.length > 0 ? { tags: tagList } : {}),
+    });
+    // 只在注册成功后落盘 api_key：中止/失败的注册不覆盖已存 config.json
+    if (apiKey !== storedApiKey)
+        saveApiKey(home, apiKey);
+    output.write(`注册成功：${loginName} -> ${result.uid}\n`);
+}
+/** 登出流程：定位账号（--uid 否则 active）→ 展示摘要 → TTY 二次确认 → 调内置 IM 层 `logout()`。 */
+export async function runLogout(argv, _env = process.env, io) {
+    const input = io?.input ?? defaultInput();
+    const output = io?.output ?? defaultOutput();
+    const home = knowhubHome();
+    const paths = userPaths(home);
+    // 不建库：库文件不存在即视为无已登录账号
+    if (!existsSync(paths.db))
+        throw new Error('not_logged_in: 无已登录账号，无需登出');
+    const uidFlag = flagValue(argv, '--uid');
+    if (uidFlag !== undefined && uidFlag.trim() === '') {
+        throw new Error('invalid_params: --uid 不能为空');
+    }
+    const uid = uidFlag?.trim();
+    const reg = new Registry(paths.db);
+    let target;
+    try {
+        target = uid ? reg.getAccount(uid) : reg.getActiveAccount();
+    }
+    finally {
+        reg.close();
+    }
+    if (!target) {
+        throw new Error(uid ? `not_found: 账号 ${uid} 不存在` : 'not_logged_in: 无已登录账号，无需登出');
+    }
+    let loginName = '';
+    try {
+        loginName = loadCredentials(paths.credentials, target.uid)?.login ?? '';
+    }
+    catch {
+        /* 凭据文件缺失/损坏时只显示 (未知)，不阻止登出 */
+    }
+    output.write(`即将登出账号：${loginName || '(未知)'} (${target.uid}) @ ${target.host_uri}\n`);
+    output.write('这是用户级操作：删除本地 token 与账号记录，影响所有项目；运行中的会话重启后才生效。\n');
+    const ans = await confirmLine('确认登出？[y/N] ', input, output);
+    if (!/^y(es)?$/i.test(ans)) {
+        output.write('已取消，未做任何改动。\n');
+        return;
+    }
+    logout(home, target.uid);
+    output.write(`已登出 ${target.uid}。重新登录请运行 node dist/cli.js login\n`);
+}
+/** 注销账号流程：定位账号（--uid 否则 active）→ 摘要 + 不可逆警告 → TTY 二次确认 → 隐藏口令重验 → 调 `deleteAccount()`。 */
+export async function runDeleteAccount(argv, env = process.env, io) {
+    const input = io?.input ?? defaultInput();
+    const output = io?.output ?? defaultOutput();
+    const home = knowhubHome();
+    const paths = userPaths(home);
+    if (!existsSync(paths.db))
+        throw new Error('not_logged_in: 无已登录账号，无需注销');
+    const uidFlag = flagValue(argv, '--uid');
+    if (uidFlag !== undefined && uidFlag.trim() === '') {
+        throw new Error('invalid_params: --uid 不能为空');
+    }
+    const uid = uidFlag?.trim();
+    const reg = new Registry(paths.db);
+    let target;
+    try {
+        target = uid ? reg.getAccount(uid) : reg.getActiveAccount();
+    }
+    finally {
+        reg.close();
+    }
+    if (!target) {
+        throw new Error(uid ? `not_found: 账号 ${uid} 不存在` : 'not_logged_in: 无已登录账号，无需注销');
+    }
+    let loginName = '';
+    try {
+        loginName = loadCredentials(paths.credentials, target.uid)?.login ?? '';
+    }
+    catch {
+        /* 凭据损坏时下方统一报错 */
+    }
+    if (!loginName) {
+        throw new Error(`not_found: 账号 ${target.uid} 缺少凭据（login），无法注销；请重新登录后再试`);
+    }
+    const storedApiKey = loadApiKey(home);
+    let apiKey = nonEmpty(flagValue(argv, '--api-key')) ??
+        nonEmpty(env.KNOWHUB_API_KEY) ??
+        nonEmpty(storedApiKey ?? undefined) ??
+        '';
+    if (!apiKey) {
+        if (!input.isTTY) {
+            throw new Error('invalid_input: 非 TTY 需通过参数或环境变量提供（--api-key）');
+        }
+        apiKey = (await readHiddenPassword('API key: ', { input, output })).trim();
+    }
+    if (!apiKey)
+        throw new Error('invalid_params: api_key 不能为空');
+    const wsUrl = nonEmpty(flagValue(argv, '--ws-url')) ?? nonEmpty(env.TINODE_WS_URL) ?? target.host_uri;
+    output.write(`即将注销账号：${loginName} (${target.uid}) @ ${wsUrl}\n`);
+    output.write('不可逆：将删除服务端账号、其名下群与全部消息、所有订阅关系；本地凭据与账号记录一并删除。\n');
+    const ans = await confirmLine('确认注销？[y/N] ', input, output, 'invalid_input: 注销需交互二次确认，请在终端（TTY）运行 node dist/cli.js delete-account');
+    if (!/^y(es)?$/i.test(ans)) {
+        output.write('已取消，未做任何改动。\n');
+        return;
+    }
+    const envPassword = nonEmpty(env.TINODE_PASSWORD);
+    const password = await readHiddenPassword('口令: ', {
+        input,
+        output,
+        fallback: envPassword !== undefined ? async () => envPassword : undefined,
+    });
+    if (!password)
+        throw new Error('invalid_params: 口令不能为空');
+    const result = await deleteAccount({
+        userRoot: home,
+        wsUrl,
+        apiKey,
+        login: loginName,
+        password,
+        uid: target.uid,
+    });
+    output.write(`已注销账号：${loginName} -> ${result.uid}\n`);
+}
+/**
+ * 安装 statusLine：把宿主 settings.json 的 ui.statusLine 指向本插件 dist/statusline.js 绝对路径。
+ * 原子写并保留 settings.json 其它键；改 command 需重启会话才可靠生效。
+ */
+export async function runStatuslineInstall(_argv, _env = process.env, io) {
+    const output = io?.output ?? defaultOutput();
+    const distDir = dirname(fileURLToPath(import.meta.url));
+    const scriptPath = join(distDir, 'statusline.js');
+    const command = `node ${/\s/.test(scriptPath) ? JSON.stringify(scriptPath) : scriptPath}`;
+    const settingsPath = join(homedir(), '.qwen', 'settings.json');
+    let settings = {};
+    if (existsSync(settingsPath)) {
+        let parsed;
+        try {
+            parsed = JSON.parse(readFileSync(settingsPath, 'utf8'));
+        }
+        catch (e) {
+            throw new Error(`invalid_state: ${settingsPath} 不是有效 JSON（${e.message}）`);
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error(`invalid_state: ${settingsPath} 应为 JSON 对象`);
+        }
+        settings = parsed;
+    }
+    const prevUi = settings.ui;
+    const ui = prevUi && typeof prevUi === 'object' && !Array.isArray(prevUi)
+        ? { ...prevUi }
+        : {};
+    ui.statusLine = { type: 'command', command, refreshInterval: 3 };
+    const next = { ...settings, ui };
+    atomicWriteFile(settingsPath, JSON.stringify(next, null, 2) + '\n');
+    output.write(`已写入 ${settingsPath} 的 ui.statusLine：${command}\n` +
+        '改 command 配置需重启会话才可靠生效，请重启当前会话。\n');
+}
+/** 切换本项目未读提示显示：`statusline-display <on|off>`（写项目 status.json 的 display 标志）。 */
+export async function runStatuslineDisplay(argv, env = process.env, io) {
+    const output = io?.output ?? defaultOutput();
+    const arg = (argv[0] ?? '').trim();
+    if (arg !== 'on' && arg !== 'off') {
+        throw new Error('invalid_params: statusline-display 需要参数 on 或 off');
+    }
+    const ws = env.KNOWHUB_WORKSPACE?.trim() || process.cwd();
+    const root = projectRoot(ws);
+    setDisplay(root, arg === 'on');
+    output.write(arg === 'on'
+        ? `未读提示已开启（${join(root, 'status.json')}），下一 tick 生效。\n`
+        : `未读提示已隐藏（${join(root, 'status.json')}），下一 tick 生效。\n`);
+}
+/**
+ * 落盘项目名（无 git origin 时项目键的回退来源）：`project-name <name> [--workspace W]`。
+ * workspace 优先级：--workspace > env KNOWHUB_WORKSPACE > process.cwd()。
+ */
+export async function runProjectName(argv, env = process.env, io) {
+    const output = io?.output ?? defaultOutput();
+    const name = (argv[0] ?? '').trim();
+    if (name === '' || name.startsWith('--')) {
+        throw new Error('invalid_params: project-name 需要项目名参数（node dist/cli.js project-name <name>）');
+    }
+    const wsFlag = nonEmpty(flagValue(argv, '--workspace'));
+    const ws = wsFlag ?? (env.KNOWHUB_WORKSPACE?.trim() || process.cwd());
+    setProjectName(ws, name);
+    const normalized = name.trim().toLowerCase();
+    output.write(`已写入项目名 "${normalized}"（${projectRoot(ws)}/project-name.txt）；之后本项目的工具调用无需再传 project。\n`);
+}
+/** CLI 入口（可测试 import）：`login` / `register` / `delete-account` / `logout` / `statusline-install` / `statusline-display` / `project-name`。 */
+export async function main(argv = process.argv.slice(2), env = process.env, io) {
+    const cmd = argv[0];
+    if (cmd === 'login')
+        return runLogin(argv.slice(1), env, io);
+    if (cmd === 'register')
+        return runRegister(argv.slice(1), env, io);
+    if (cmd === 'delete-account')
+        return runDeleteAccount(argv.slice(1), env, io);
+    if (cmd === 'logout')
+        return runLogout(argv.slice(1), env, io);
+    if (cmd === 'statusline-install')
+        return runStatuslineInstall(argv.slice(1), env, io);
+    if (cmd === 'statusline-display')
+        return runStatuslineDisplay(argv.slice(1), env, io);
+    if (cmd === 'project-name')
+        return runProjectName(argv.slice(1), env, io);
+    throw new Error(`invalid_params: 未知命令 ${cmd ?? '(空)'}；${USAGE}`);
+}
+const isMain = (() => {
+    const arg = process.argv[1];
+    if (!arg)
+        return false;
+    try {
+        return realpathSync(arg) === realpathSync(fileURLToPath(import.meta.url));
+    }
+    catch {
+        return false;
+    }
+})();
+if (isMain) {
+    main().catch((e) => {
+        console.error(e instanceof Error ? e.message : String(e));
+        process.exit(1);
+    });
+}
